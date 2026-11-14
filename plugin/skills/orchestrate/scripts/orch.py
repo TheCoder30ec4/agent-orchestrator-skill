@@ -23,10 +23,20 @@ import time
 import uuid
 from pathlib import Path
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
+
+
+def plugin_name():
+    """Plugin name from <plugin root>/.claude-plugin/plugin.json (fallback: agent-orchestrator-dev)."""
+    try:
+        return json.loads((SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").read_text())["name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "agent-orchestrator-dev"
+
+
 MARKER = "<!-- agent-orchestrator:generated"
 REPORT_KEYS = ["status", "task", "completed", "files_changed", "dependencies",
                "issues", "remaining", "validation"]
@@ -896,7 +906,7 @@ def cmd_env(ctx, a):
             settings.append((p, s))
     teams = os.environ.get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS") == "1" or any(
         str((s.get("env") or {}).get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS")) == "1" for _, s in settings)
-    plugin = any(any(k.startswith("agent-orchestrator@") and v for k, v in
+    plugin = any(any(k.startswith("agent-orchestrator") and v for k, v in
                      (s.get("enabledPlugins") or {}).items()) for _, s in settings)
     hooks_in_settings = any("orch.py" in json.dumps(s.get("hooks", {})) for _, s in settings)
     via = "plugin" if IN_PLUGIN else "skill directory"
@@ -1344,7 +1354,7 @@ def hook_output(event, **fields):
 
 
 def skill_ref():
-    return "agent-orchestrator:orchestrate" if IN_PLUGIN else "orchestrate"
+    return f"{plugin_name()}:orchestrate" if IN_PLUGIN else "orchestrate"
 
 
 def cmd_hook(ctx_unused, a):

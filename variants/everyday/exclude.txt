@@ -1,0 +1,3 @@
+skills/orchestrate/templates/github
+skills/orchestrate/reference/v2-design.md
+skills/orchestrate/reference/deploy.md

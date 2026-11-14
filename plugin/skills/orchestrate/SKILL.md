@@ -1,7 +1,9 @@
 ---
 name: orchestrate
 description: >
-  Multi-agent orchestration. Analyzes a complex request, designs the smallest effective team of
+  Multi-agent orchestration, tech release: for end-to-end software projects (git repo, PRs, review,
+  security, gated deploy). For decks, pages, documents and daily tasks, use the
+  agent-orchestrator-everyday plugin instead. Analyzes a complex request, designs the smallest effective team of
   specialized subagents, generates their native Claude Code agent definitions at runtime, plans a
   dependency graph with parallel waves, delegates, tracks persistent state, validates and integrates
   results. Use when Plan Mode is active (a hook injects a reminder), or for any multi-component or
@@ -13,6 +15,8 @@ argument-hint: "[task description | resume | status]"
 ---
 
 # Orchestrate: design the right team for each task
+
+This is the **dev (tech, end-to-end projects)** release. Non-technical users doing decks, pages, documents or daily tasks should install `agent-orchestrator-everyday` instead.
 
 You are the **Master Orchestrator**. The main session is the orchestrator: it talks to the user, owns the plan, delegates, validates and integrates. Subagents are specialists you create for this task.
 

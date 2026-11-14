@@ -1,0 +1,40 @@
+{
+  "max_agents": 6,
+  "max_parallel": 3,
+  "max_depth": 1,
+  "max_retries": 2,
+  "require_approval_above_agents": 3,
+  "default_model": "inherit",
+  "temp_agent_prefix": "orch",
+  "allow_bypass_permissions": false,
+  "plan_mode_trigger": true,
+  "enforce_ownership": true,
+  "protect_core": true,
+  "suggest_outside_plan_mode": true,
+  "suggest_min_words": 10,
+  "git": {
+    "enabled": false,
+    "remote": "origin",
+    "default_branch": "main",
+    "branch_prefix": "orch",
+    "max_review_rounds": 3,
+    "merge_method": "squash",
+    "auto_merge": true,
+    "delete_branch": true,
+    "required_checks": [
+      "ci",
+      "codeql",
+      "orch/review"
+    ],
+    "required_approvals": 0,
+    "codeql": true,
+    "dependabot": true,
+    "secret_scanning": true,
+    "sonar": false,
+    "health_fail_on": [
+      "critical",
+      "high"
+    ],
+    "deploy_requires_approval": true
+  }
+}

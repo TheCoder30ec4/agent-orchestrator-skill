@@ -4,6 +4,25 @@ A Claude Code plugin that turns Claude into a multi-agent orchestrator. You desc
 
 There is no fixed team. A CSV script gets zero or one helper. A full-stack app gets an architect plus API, UI, schema, DevOps and QA agents. A research report gets researchers, a fact-checker and a writer. When no seed role fits, Claude invents a new specialization.
 
+## Which plugin do I install?
+
+One marketplace (`agent-orchestrator`), two plugins, one shared engine (`orch.py`). **Install one, not both**: both register hooks, so you would get every reminder twice.
+
+| | `agent-orchestrator-dev` | `agent-orchestrator-everyday` |
+|---|---|---|
+| For | Tech users: end-to-end software projects | Non-tech users: decks, HTML pages, documents, research, daily tasks |
+| Covers | Git repo, PRs, review, security, gated deploy | Plain-language, deliverable-first teams (typically 1-3 agents). No git |
+| Skill | `/agent-orchestrator-dev:orchestrate` | `/agent-orchestrator-everyday:orchestrate` |
+
+Quick install (default is `dev`; GitHub source, auto-update on):
+
+```bash
+git clone https://github.com/TheCoder30ec4/agent-orchestrator-skill && cd agent-orchestrator-skill
+python3 install.py plugin --variant dev        # or: --variant everyday
+```
+
+Full details, manual commands and auto-update are in §6. Sections below use the dev skill name; for everyday, replace `agent-orchestrator-dev` with `agent-orchestrator-everyday`.
+
 ---
 
 ## 1. What it does
@@ -111,14 +130,14 @@ Agents don't talk to each other directly. The orchestrator is the hub.
 
 ## 5. Plan Mode integration
 
-There is no "Plan Mode entered" hook event in Claude Code. What exists is the `permission_mode` field on every hook input. The plugin's `UserPromptSubmit` hook checks it, and when it is `"plan"` it injects context telling Claude to use the `agent-orchestrator:orchestrate` workflow. This happens on every prompt submitted in Plan Mode. Verified live: `claude -p --permission-mode plan` received the injected context.
+There is no "Plan Mode entered" hook event in Claude Code. What exists is the `permission_mode` field on every hook input. The plugin's `UserPromptSubmit` hook checks it, and when it is `"plan"` it injects context telling Claude to use the installed variant's `orchestrate` workflow (`agent-orchestrator-dev:orchestrate` or `agent-orchestrator-everyday:orchestrate`). This happens on every prompt submitted in Plan Mode. Verified live: `claude -p --permission-mode plan` received the injected context.
 
 Limitations and controls:
 - The hook fires when you **submit a prompt** while in Plan Mode, not at the moment you toggle into it.
 - To skip the hook for one prompt, add `[no-orchestrate]` to it.
 - To disable it, set `"plan_mode_trigger": false` in a config file (see §7).
 - In Plan Mode Claude writes only the plan file: the team specs and tasks as an `orch-plan` block. Agents are created only after you approve (ExitPlanMode).
-- Outside Plan Mode, the same hook adds a short hint when a prompt looks like multi-part work (at least `suggest_min_words` words plus a keyword such as build, research, app, pipeline). The hint tells Claude to load the skill, and the skill's sizing step keeps small tasks direct. You can also call it explicitly with `/agent-orchestrator:orchestrate <task>`. Set `"suggest_outside_plan_mode": false` to turn the hint off.
+- Outside Plan Mode, the same hook adds a short hint when a prompt looks like multi-part work (at least `suggest_min_words` words plus a keyword such as build, research, app, pipeline). The hint tells Claude to load the skill, and the skill's sizing step keeps small tasks direct. You can also call it explicitly with `/agent-orchestrator-dev:orchestrate <task>`. Set `"suggest_outside_plan_mode": false` to turn the hint off.
 
 ### Authorizing agent spawning (your opt-in)
 
@@ -149,20 +168,29 @@ Requirements:
 **Option A: plugin (recommended; CLI, VS Code and Desktop share it)**
 
 ```bash
-git clone <this repo> ~/agent-orchestrator && cd ~/agent-orchestrator
-python3 install.py plugin              # = claude plugin marketplace add . && claude plugin install agent-orchestrator@agent-orchestrator
-# or by hand inside Claude Code:
-#   /plugin marketplace add ~/agent-orchestrator
-#   /plugin install agent-orchestrator@agent-orchestrator
+git clone https://github.com/TheCoder30ec4/agent-orchestrator-skill ~/agent-orchestrator && cd ~/agent-orchestrator
+python3 install.py plugin --variant dev          # default; or --variant everyday
+python3 install.py plugin --variant everyday --local   # use this checkout, skip auto-update
+python3 install.py plugin --no-auto-update       # GitHub source, but do not enable auto-update
+```
+
+Install one variant only (both would double the hook reminders). By hand:
+
+```bash
+claude plugin marketplace add TheCoder30ec4/agent-orchestrator-skill
+claude plugin install agent-orchestrator-dev@agent-orchestrator        # or agent-orchestrator-everyday@agent-orchestrator
 ```
 
 Restart Claude Code, or run `/reload-plugins`.
 
-To try it without installing:
+To try it without installing: `claude --plugin-dir ~/agent-orchestrator/plugin` (dev) or `--plugin-dir ~/agent-orchestrator/plugin-everyday`.
 
-```bash
-claude --plugin-dir ~/agent-orchestrator/plugin
-```
+**Auto-update.** Claude Code leaves auto-update **off** for third-party marketplaces. `install.py` turns it on for this one (unless you pass `--local` or `--no-auto-update`) by writing `extraKnownMarketplaces.agent-orchestrator.autoUpdate: true` to your settings. It saves a `.bak` first and prints the change. To do it yourself: `/plugin` > Marketplaces tab > select `agent-orchestrator` > Enable auto-update.
+
+- Claude Code checks in interactive sessions after your first message, with a random delay of up to 10 minutes. The update is applied on disk and takes effect on the next launch or `/reload-plugins`.
+- Updates are detected by the `version` in the plugin's `plugin.json`, so every release bumps it.
+- `DISABLE_AUTOUPDATER=1` (and the related variables) turns auto-update off. `FORCE_AUTOUPDATE_PLUGINS=1` keeps plugin auto-update on when Claude Code's own updater is off. Plugin auto-update may be skipped on package-manager installs unless that variable is set (unverified).
+- Docs: https://code.claude.com/docs/en/plugins/loading.md and https://code.claude.com/docs/en/plugins/host-marketplace.md
 
 **Option B: plain skill plus hooks (no plugin system)**
 
@@ -210,8 +238,8 @@ Global reusable agents live in `~/.claude/agents/` (`--scope user`, or `agent pr
 ```bash
 claude                                   # then Shift+Tab to Plan Mode and describe the project
 claude --permission-mode plan            # start in Plan Mode
-> /agent-orchestrator:orchestrate Build a task manager with auth, DB, React UI, Docker and tests
-> /agent-orchestrator:orchestrate status # or: resume
+> /agent-orchestrator-dev:orchestrate Build a task manager with auth, DB, React UI, Docker and tests
+> /agent-orchestrator-dev:orchestrate status # or: resume
 ```
 
 Headless or CI use works with subagents. Agent teams are not available in `-p`.
@@ -335,7 +363,7 @@ Token and context usage: every subagent has its own context window. Set `maxTurn
 | Need to see what the hooks receive | Start Claude with `ORCH_HOOK_LOG=/tmp/orch-hooks.jsonl` set. Every hook invocation and its payload is appended to that file. |
 | `task start` refuses | Read the message: dependency not done, already done (resume protection), or retry limit reached. |
 | Write denied by "agent-orchestrator" | Ownership is working as designed. Re-split `owns`, or route the change to the owner. |
-| `run X is still active` | Resume it (`/agent-orchestrator:orchestrate resume`), or `orch.py run close --status aborted`. |
+| `run X is still active` | Resume it (`/agent-orchestrator-dev:orchestrate resume`), or `orch.py run close --status aborted`. |
 | Invalid agent file | `orch.py agent validate <name or path>` |
 | Hook errors | Hooks never block on internal errors; they print to stderr. Run `echo '{}' \| python3 …/orch.py hook session` to debug. |
 | Python not found (Windows) | Make sure `python3` is on PATH, or edit the commands in `hooks/hooks.json` to use `py -3`. |
@@ -353,7 +381,7 @@ Token and context usage: every subagent has its own context window. Set `maxTurn
 ## Testing
 
 ```bash
-python3 -m unittest discover tests                 # 119 unit tests: factory, validation, plans, state, hooks, packaging
+python3 -m unittest discover tests                 # 131 unit tests: factory, validation, plans, state, hooks, packaging
 claude plugin validate plugin
 python3 tests/e2e/run_e2e.py T1 --workdir /tmp/e2e # live acceptance tests T1..T6 (real tokens; budget-capped)
 ```
@@ -367,7 +395,11 @@ The E2E tests only count evidence from the stream-json transcript and the files 
 ## Layout
 
 ```
-.claude-plugin/marketplace.json     local marketplace
+.claude-plugin/marketplace.json     marketplace listing both plugins
+plugin/                             source tree AND the dev release (agent-orchestrator-dev)
+plugin-everyday/                    GENERATED, committed: plugin/ + variants/everyday/ (do not edit by hand)
+variants/everyday/                  overlay for the everyday release (+ exclude.txt)
+scripts/build_variants.py           regenerates plugin-everyday/ (--check verifies it is in sync)
 plugin/.claude-plugin/plugin.json
 plugin/hooks/hooks.json             UserPromptSubmit, SessionStart, PreToolUse, SubagentStart/Stop
 plugin/skills/orchestrate/

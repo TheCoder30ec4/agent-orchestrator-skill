@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-14
+
+Splits the project into two releases that share one engine.
+
+### Added
+- **Two plugins in one marketplace:** `agent-orchestrator-dev` (end-to-end projects: git repo, PRs, review, security, gated deploy) and `agent-orchestrator-everyday` (decks, HTML pages, documents, research, daily tasks; no git). Install one, not both.
+- **`install.py plugin --variant dev|everyday`** (default `dev`), with `--local` (use the checkout, no auto-update) and `--no-auto-update`.
+- **Auto-update support:** `install.py` enables `extraKnownMarketplaces.agent-orchestrator.autoUpdate` (with a `.bak` and a printed change) so new versions arrive on their own. Releases bump `version` in `plugin.json`.
+- `scripts/build_variants.py` generates `plugin-everyday/` from `plugin/` plus `variants/everyday/`; `--check` fails if it is out of sync.
+
+### Changed
+- `orch.py` is name-agnostic: the plugin name is read from `.claude-plugin/plugin.json` at runtime (skill reference, plugin detection, hook messages).
+- The plugin formerly named `agent-orchestrator` is now `agent-orchestrator-dev`; its skill is `/agent-orchestrator-dev:orchestrate`. Workflow unchanged.
+
 ## [2.0.0] - 2026-11-14
 
 Adds an opt-in GitHub repo flow. With no repo given, or `git.enabled` false (the default), v1 behaves exactly as before.
