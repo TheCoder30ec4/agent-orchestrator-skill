@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # __ORCH_DEPENDABOT_UPDATES__
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

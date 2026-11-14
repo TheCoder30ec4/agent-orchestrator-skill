@@ -1,0 +1,19 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [__ORCH_BASE_BRANCH__]
+permissions:
+  contents: read
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Install
+        run: __ORCH_INSTALL_CMD__
+      - name: Build
+        run: __ORCH_BUILD_CMD__
+      - name: Test
+        run: __ORCH_TEST_CMD__

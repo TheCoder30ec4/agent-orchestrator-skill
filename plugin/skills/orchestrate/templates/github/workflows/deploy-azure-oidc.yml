@@ -1,0 +1,25 @@
+name: deploy-azure-oidc
+on:
+  push:
+    branches: [__ORCH_BASE_BRANCH__]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: __ORCH_ENVIRONMENT__
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: azure/login@v2.2.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Deploy
+        run: __ORCH_DEPLOY_CMD__
+      - name: Smoke test
+        run: curl -fsS --retry 5 --retry-delay 10 __ORCH_SMOKE_URL__

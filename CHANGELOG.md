@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-14
+
+Adds an opt-in GitHub repo flow. With no repo given, or `git.enabled` false (the default), v1 behaves exactly as before.
+
+### Added
+- **Phase R (repo intake).** `git detect` classifies greenfield or brownfield; a deploy interview (AskUserQuestion); a repo plan and deploy plan approved together with the team plan.
+- **`git` commands:** `git detect`, `git plan` (dry by default; `--write`, `--apply --yes`), `git health` (`--create-tasks`).
+- **`pr` commands:** `pr open`, `pr review`, `pr status`, `pr merge`: author, reviewer, fix rounds (escalate to the user after `max_review_rounds`), a security gate, and a merge gated on the `orch/review` status plus required checks.
+- **`deploy plan`:** renders deploy workflows, a credential checklist and environment settings. It never sets secrets, never triggers or approves a deploy; environments always require reviewers.
+- **Bash guard** (PreToolUse): denies force-push, pushes to base, raw `gh pr merge`, `--admin` and self-review; asks before secret, variable, workflow and settings changes.
+- **Roles:** `reviewer`, `security-gate`, `release-engineer`, `repo-architect`, `main-guardian`.
+- **`git` config block**, task fields (`branch`, `pr`, `review_rounds`, `finding`), and GitHub templates (ruleset, CI, CodeQL, Dependabot, optional Sonar, deploy workflows for Pages, Vercel, Netlify, Fly, Render, Railway, AWS, GCP and Azure).
+- **Docs:** `reference/deploy.md` (credentials by target), gh requirements in `reference/environments.md`.
+
+### Changed
+- `status` shows PR state and `status --json` gains a `prs` key, only when git is enabled.
+
 ## [1.0.0] - 2026-11-11
 
 First public release.

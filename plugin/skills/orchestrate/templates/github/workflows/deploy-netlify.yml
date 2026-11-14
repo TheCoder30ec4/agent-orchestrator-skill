@@ -1,0 +1,25 @@
+name: deploy-netlify
+on:
+  push:
+    branches: [__ORCH_BASE_BRANCH__]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: __ORCH_ENVIRONMENT__
+    env:
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: ${{ vars.NETLIFY_SITE_ID }}
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-node@v4.1.0
+        with:
+          node-version: "20"
+      - name: Build
+        run: __ORCH_BUILD_CMD__
+      - name: Deploy
+        run: npx netlify-cli@17.0.0 deploy --dir=__ORCH_OUTPUT_DIR__ __ORCH_NETLIFY_PROD_FLAG__
+      - name: Smoke test
+        run: curl -fsS --retry 5 --retry-delay 10 __ORCH_SMOKE_URL__

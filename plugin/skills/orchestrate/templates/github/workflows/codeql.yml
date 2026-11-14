@@ -1,0 +1,21 @@
+name: codeql
+on:
+  pull_request:
+  push:
+    branches: [__ORCH_BASE_BRANCH__]
+permissions:
+  contents: read
+jobs:
+  codeql:
+    name: codeql
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: github/codeql-action/init@v3.28.0
+        with:
+          languages: __ORCH_CODEQL_LANGUAGES__
+      - uses: github/codeql-action/analyze@v3.28.0

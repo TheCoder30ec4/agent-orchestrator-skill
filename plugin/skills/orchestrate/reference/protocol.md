@@ -143,3 +143,46 @@ Warnings mean you must look before you accept the work.
 | `stats` | cross-run failures per role, agent lint |
 | `lessons add --tag T "text"` / `lessons list [--tag T]` | reusable lessons |
 | `hook prompt\|session\|pretool\|subagent` | hook entrypoints (stdin JSON from Claude Code) |
+| `git detect [--run ID]` | Inspect repo, gh, protection and security; greenfield or brownfield (read-only, always available) |
+| `git plan [--base B] [--var K=V..] [--write] [--apply --yes]` | Ruleset, repo files and settings commands; dry by default |
+| `git health [--create-tasks]` | Main CI and alerts; exit 3 when unhealthy; creates main-guardian tasks |
+| `pr open T [--type X] [--title T] [--summary S] [--draft] [--dry-run]` | Push the task branch and open or update its PR (author) |
+| `pr review T --verdict approve\|changes [--body-file F\|-] [--dry-run]` | Post the review and set the `orch/review` status (reviewer) |
+| `pr status T\|--all` | Checks, review, ownership and gate for a task's PR |
+| `pr merge T [--yes] [--dry-run]` | Merge when the gate is met (orchestrator only); exit 3 when blocked |
+| `deploy plan --answers F [--var K=V..] [--write] [--apply --yes]` | Deploy workflow, credential checklist and environment settings; never secrets, never deploys |
+
+The v2 rows need `git.enabled` (except `git detect`), `gh` 2.40.0+ authenticated, and a GitHub remote. They print one JSON object on stdout. Exit codes: 0 success or gate met, 1 error, 2 usage (including `--apply` without `--yes`), 3 negative verdict (gate not met, escalated, unhealthy). Without `git.enabled`, v1 behaviour is unchanged.
+
+## v2: repo flow (only when `git.enabled`)
+
+Enable per run by adding `"git": {"enabled": true}` to the `orch-plan` block (optional other keys: `remote`, `default_branch`, `branch_prefix`, `max_review_rounds`, `merge_method`, `auto_merge`, `delete_branch`, `required_checks`, `required_approvals`, `codeql`, `dependabot`, `secret_scanning`, `sonar`, `health_fail_on`). `deploy_requires_approval` is always true and cannot be disabled. Defaults and merge order are in `config/defaults.json`.
+
+Extra task fields in `run.json` (a missing field reads as its default):
+
+| Field | Meaning |
+|---|---|
+| `branch` | Task branch, `<prefix>/<run-id>/<task-id-lower>-<slug>`; set by `task start` |
+| `pr` | Object with `number`, `url`, `state`, `escalated`, `head_sha`, `reviewed_sha`, `review`, `checks`, `gate`, `merged_sha`; null reads as state `none` |
+| `review_rounds` | Reviews posted so far (any verdict) |
+| `finding` | Dedupe key from `git health --create-tasks` (e.g. `cs-42`) |
+
+`pr.state`: `none`, `open`, `changes_requested`, `approved`, `merged`, `closed`. `pr.review`: `none`, `approved`, `changes_requested`, `stale`. `pr.checks`: `pending`, `success`, `failure`, `none`. `gate` has `review`, `checks`, `ownership`, `mergeable`, `ready`.
+
+Additional run keys: `git` (`config`, `repo`, `base_branch`, `mode`, `detect`) and `deploy` (`answers`, `plan`). `status --json` adds a `prs` map. `task done` warns when the PR is not merged.
+
+Deploy answers file (`deploy plan --answers`):
+
+```json
+{"target": "vercel", "environments": ["staging", "production"], "approvers": ["alice"],
+ "domain": null, "smoke_urls": {"staging": "https://x-staging.vercel.app", "production": "https://x.vercel.app"},
+ "build_cmd": "npm run build", "output_dir": "dist", "app_name": null, "deploy_cmd": null,
+ "variables": {"production": {"VERCEL_ORG_ID": "team_x", "VERCEL_PROJECT_ID": "prj_y"}},
+ "self_service": false, "custom_credentials": []}
+```
+
+`target` is one of `pages`, `vercel`, `netlify`, `fly`, `render`, `railway`, `aws`, `gcp`, `azure`, `other`. Required: `smoke_urls` (all but `other`), `build_cmd` and `output_dir` (`pages`, `netlify`), `app_name` (`fly`, `railway`), `deploy_cmd` (`aws`, `gcp`, `azure`). See [deploy.md](deploy.md).
+
+Roles added for v2: `reviewer` (read-only; verdict only through `pr review`), `security-gate`, `release-engineer`, `repo-architect`, `main-guardian`.
+
+Bash guard (when `git.enabled`): denies force-push, pushes to base, raw `gh pr merge`, `--admin`, status or deployment-approval API calls, and (for subagents) `pr merge`, any `--apply`, self-review and opening another agent's PR. It asks before secret, variable, workflow-run, repo-edit and settings API changes. It is a seatbelt; the real enforcement is the GitHub ruleset and environment reviewers.

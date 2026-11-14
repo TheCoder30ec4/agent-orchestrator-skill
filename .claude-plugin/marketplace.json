@@ -7,6 +7,7 @@
     {
       "name": "agent-orchestrator",
       "source": "./plugin",
+      "version": "2.0.0",
       "description": "Dynamic multi-agent orchestration skill, agent factory, and hooks for Claude Code."
     }
   ],

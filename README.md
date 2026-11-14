@@ -244,6 +244,26 @@ Progress: 3/6 tasks (50%)   Verified subagent spawns (hook log): 4 started, 3 fi
 | orch-taskapp-1f3a-qa | QA Engineer | PENDING |
 ```
 
+### GitHub repo flow (v2, opt-in)
+
+Give the orchestrator a repo (or run it in a clone with a GitHub `origin`) and it asks whether to enable the repo flow. With no repo, or if you say no, everything works exactly as in v1.
+
+Requires `git` and `gh` 2.40.0+ logged in (`gh auth login`); admin on the repo is needed to apply settings. Details: `plugin/skills/orchestrate/reference/environments.md`.
+
+1. **Phase R:** `git detect` (greenfield or brownfield), a deploy interview, a dry repo plan and deploy plan. Your plan approval is the yes for those exact commands.
+2. **PR loop per task:** author branches and runs `pr open`; a different reviewer agent runs `pr review`; fix rounds repeat (after `max_review_rounds` it asks you); `pr status` until the gate is ready; `pr merge`. The gate is the `orch/review` status plus required checks (`ci`, `codeql`).
+3. **Main health:** `git health` after merges and before closing; failures become `main-guardian` tasks.
+4. **Deploy:** merging triggers the generated workflow, which waits for your approval in GitHub. The orchestrator never approves or triggers a deploy and never sees a secret: you run `gh secret set` yourself (see `plugin/skills/orchestrate/reference/deploy.md`).
+
+```bash
+$ORCH git detect                                  # read-only, always available
+$ORCH git plan                                    # dry run
+$ORCH deploy plan --answers answers.json          # print only
+$ORCH pr status --all
+```
+
+A Bash guard blocks force-push, pushes to the base branch and raw `gh pr merge`. It is a seatbelt; the real enforcement is the GitHub ruleset and environment reviewers.
+
 ## 10. Using it from VS Code
 
 The VS Code extension shares `~/.claude/settings.json`, plugins, skills and hooks with the CLI, so installing once covers both.
@@ -333,7 +353,7 @@ Token and context usage: every subagent has its own context window. Set `maxTurn
 ## Testing
 
 ```bash
-python3 -m unittest discover tests                 # 37 unit tests: factory, validation, plans, state, hooks, packaging
+python3 -m unittest discover tests                 # 119 unit tests: factory, validation, plans, state, hooks, packaging
 claude plugin validate plugin
 python3 tests/e2e/run_e2e.py T1 --workdir /tmp/e2e # live acceptance tests T1..T6 (real tokens; budget-capped)
 ```
@@ -352,7 +372,7 @@ plugin/.claude-plugin/plugin.json
 plugin/hooks/hooks.json             UserPromptSubmit, SessionStart, PreToolUse, SubagentStart/Stop
 plugin/skills/orchestrate/
   SKILL.md                          the orchestrator workflow
-  reference/{protocol,environments}.md
+  reference/{protocol,environments,deploy}.md
   templates/{agent.md.tmpl,roles.json}
   config/defaults.json
   scripts/orch.py                   agent factory, registry, planner, task manager, env check, hooks

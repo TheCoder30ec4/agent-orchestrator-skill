@@ -26,3 +26,15 @@ Verified against the Claude Code docs (code.claude.com/docs) for v2.1.3xx. Run `
 - **No hooks** (skill copied without hooks, or claude.ai): Plan Mode will not auto-trigger, so the user invokes `/orchestrate`. Ownership and core protection are instruction-only.
 - **No agent teams:** use subagents and `ORCH task` state. Teams are never required.
 - **Writes via Bash:** the ownership hook covers Write/Edit/MultiEdit/NotebookEdit, but not shell redirection. The `task done` ownership audit catches what an agent reports, and `git diff` catches the rest.
+
+## v2 repo flow: `gh` requirements and fallbacks
+- Requires `git`, and `gh` 2.40.0 or later, authenticated (`gh auth login`), with a GitHub `origin` remote. `ORCH git detect` reports each of these as warnings instead of failing.
+- Admin permission on the repo is needed for `git plan --apply` (rulesets, merge settings, security) and `deploy plan --apply` (environments). Without it, the plan still prints; ask the owner to run the listed commands.
+- **gh missing or not logged in:** v2 commands exit 1 with `gh not installed` or `gh not authenticated: run gh auth login`. Fall back to the v1 flow, or have the user install and log in.
+- **Not a GitHub remote, or not a git repo:** v1 flow only.
+- **Private repo without GitHub Advanced Security:** CodeQL is dropped from the workflows and required checks, with a warning.
+- **Private repo on the free plan:** rulesets may be unavailable (the main branch is then protected only by the local Bash guard), and environment reviewers are unavailable (deploys are NOT gated by GitHub: use `workflow_dispatch` only and ask the user before each run).
+- **Secret scanning or alert APIs return 403/404:** `git health` marks that source `available: false`.
+- **No hooks** (claude.ai, skill copied without hooks): the Bash guard is absent, so the PR rules are instruction-only. The ruleset still enforces protection on GitHub.
+- **No subagents:** run the PR loop yourself, but a reviewer pass by the same session is not independent; say so.
+- Nothing here runs in v1 mode: without `git.enabled`, no `gh` is needed.
