@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-11-14
+
+### Changed
+- Agent commit names now read `<Pokemon> <agent> agent` (for example `Pikachu reviewer agent`). Default `git.agent_name_format` is `{pokemon} {agent} agent`; `{owner}` still works. Emails are unchanged.
+
+### Added
+- Built-in role-to-Pokemon table with a deterministic, collision-free fallback pool; `git.agent_pokemon` overrides per agent. `git identity` prints `pokemon` and `dex`.
+- `scripts/fetch_pokemon_sprites.py` downloads official artwork outside the repo for Gravatar avatars (personal use; artwork is Nintendo / Game Freak property and is never committed).
+
+## [2.2.0] - 2026-11-14
+
+### Added
+- **Per-agent commit identity:** `git identity [AGENT]` prints each agent's author name (`<owner> <agent> agent`), plus-addressed email, `commit_flags` and `Co-authored-by` trailer. Config: `git.agent_identity`, `agent_name_format`, `agent_owner`, `agent_email_mode` (`plus`|`same`), `agent_emails`.
+- `task start` prints the commit flags; `pr open` returns `identity_warnings`; squash `pr merge` adds `Co-authored-by` trailers for the other agents on the branch.
+
 ## [2.1.0] - 2026-11-14
 
 Splits the project into two releases that share one engine.

@@ -146,6 +146,7 @@ Warnings mean you must look before you accept the work.
 | `git detect [--run ID]` | Inspect repo, gh, protection and security; greenfield or brownfield (read-only, always available) |
 | `git plan [--base B] [--var K=V..] [--write] [--apply --yes]` | Ruleset, repo files and settings commands; dry by default |
 | `git health [--create-tasks]` | Main CI and alerts; exit 3 when unhealthy; creates main-guardian tasks |
+| `git identity [AGENT] [--run ID]` | Per-agent commit identity (name, email, `commit_flags`, env, trailer); all team agents when AGENT is omitted |
 | `pr open T [--type X] [--title T] [--summary S] [--draft] [--dry-run]` | Push the task branch and open or update its PR (author) |
 | `pr review T --verdict approve\|changes [--body-file F\|-] [--dry-run]` | Post the review and set the `orch/review` status (reviewer) |
 | `pr status T\|--all` | Checks, review, ownership and gate for a task's PR |
@@ -156,7 +157,7 @@ The v2 rows need `git.enabled` (except `git detect`), `gh` 2.40.0+ authenticated
 
 ## v2: repo flow (only when `git.enabled`)
 
-Enable per run by adding `"git": {"enabled": true}` to the `orch-plan` block (optional other keys: `remote`, `default_branch`, `branch_prefix`, `max_review_rounds`, `merge_method`, `auto_merge`, `delete_branch`, `required_checks`, `required_approvals`, `codeql`, `dependabot`, `secret_scanning`, `sonar`, `health_fail_on`). `deploy_requires_approval` is always true and cannot be disabled. Defaults and merge order are in `config/defaults.json`.
+Enable per run by adding `"git": {"enabled": true}` to the `orch-plan` block (optional other keys: `remote`, `default_branch`, `branch_prefix`, `max_review_rounds`, `merge_method`, `auto_merge`, `delete_branch`, `required_checks`, `required_approvals`, `codeql`, `dependabot`, `secret_scanning`, `sonar`, `health_fail_on`, `agent_identity`, `agent_name_format`, `agent_owner`, `agent_email_mode`, `agent_emails`, `agent_pokemon`). `deploy_requires_approval` is always true and cannot be disabled. Defaults and merge order are in `config/defaults.json`.
 
 Extra task fields in `run.json` (a missing field reads as its default):
 

@@ -21,9 +21,10 @@ import sys
 import tempfile
 import time
 import uuid
+import zlib
 from pathlib import Path
 
-VERSION = "2.1.0"
+VERSION = "2.3.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
@@ -1221,6 +1222,9 @@ def cmd_task(ctx, a):
             if not t.get("branch"):
                 t["branch"] = branch_name(cfg, run, a.id, t["title"])
             msg += f"\nbranch: {t['branch']} (base {effective_base(a, run, cfg)})"
+            idn = agent_ident(ctx, cfg, run, t["agent"])
+            if idn:
+                msg += "\ncommit with: git " + " ".join(shlex.quote(x) for x in idn["commit_flags"]) + " commit"
     elif a.action == "done":
         warns = []
         if a.report:
@@ -1538,6 +1542,11 @@ GIT_SCHEMA = {
     "codeql": _b, "dependabot": _b, "secret_scanning": _b, "sonar": _b,
     "health_fail_on": _l({"critical", "high", "medium", "low"}),
     "deploy_requires_approval": lambda v: v is True,
+    "agent_identity": _b, "agent_name_format": _s, "agent_owner": lambda v: isinstance(v, str),
+    "agent_email_mode": lambda v: v in ("plus", "same"),
+    "agent_emails": lambda v: isinstance(v, dict) and all(_s(k) and _s(e) and "@" in e for k, e in v.items()),
+    "agent_pokemon": lambda v: isinstance(v, dict) and all(
+        _s(k) and _s(n) and not re.search(r"[\r\n]|\$\{\{", n) for k, n in v.items()),
 }
 TARGET_TEMPLATE = {
     "pages": "deploy-pages.yml", "vercel": "deploy-vercel.yml", "netlify": "deploy-netlify.yml",
@@ -1625,6 +1634,56 @@ def git_on(ctx, run=None):
         return False
 
 
+# Agent display names: a Pokemon plus the agent. {name: national dex id}. Names only; artwork is not shipped.
+POKEMON = {
+    "Alakazam": 65, "Machamp": 68, "Eevee": 133, "Snorlax": 143, "Magnemite": 81, "Psyduck": 54,
+    "Arcanine": 59, "Chansey": 113, "Abra": 63, "Persian": 53, "Jigglypuff": 39, "Gengar": 94,
+    "Pikachu": 25, "Onix": 95, "Charizard": 6, "Dragonite": 149, "Blastoise": 9, "Mewtwo": 150,
+    "Mew": 151, "Porygon": 137, "Ditto": 132, "Lapras": 131, "Metagross": 376, "Pidgeot": 18,
+    "Smeargle": 235, "Ariados": 168, "Chikorita": 152, "Noctowl": 164,
+    # fallback pool
+    "Bulbasaur": 1, "Squirtle": 7, "Charmander": 4, "Jolteon": 135, "Vaporeon": 134, "Flareon": 136,
+    "Gyarados": 130, "Growlithe": 58, "Vulpix": 37, "Meowth": 52, "Machop": 66, "Geodude": 74,
+    "Gastly": 92, "Cubone": 104, "Togepi": 175, "Lucario": 448, "Gardevoir": 282, "Umbreon": 197,
+    "Espeon": 196, "Zubat": 41,
+}
+ROLE_POKEMON = {
+    "architect": "Alakazam", "backend": "Machamp", "frontend": "Eevee", "database": "Snorlax",
+    "devops": "Magnemite", "qa": "Psyduck", "security": "Arcanine", "docs": "Chansey",
+    "researcher": "Abra", "fact-checker": "Persian", "writer": "Jigglypuff", "analyst": "Gengar",
+    "reviewer": "Pikachu", "security-gate": "Onix", "release-engineer": "Charizard",
+    "repo-architect": "Dragonite", "main-guardian": "Blastoise", "orchestrator": "Mewtwo",
+    "generalist": "Mew", "ml-engineer": "Porygon", "data-engineer": "Ditto", "evaluator": "Lapras",
+    "automation-engineer": "Metagross", "mobile-engineer": "Pidgeot", "presentation-designer": "Smeargle",
+    "web-page-builder": "Ariados", "document-writer": "Chikorita", "editor": "Noctowl",
+}
+POKEMON_POOL = list(POKEMON)[len(ROLE_POKEMON):]
+
+
+def team_pokemon(cfg, agents):
+    """{agent name: (pokemon, dex or None)}; unique per team except explicit agent_pokemon overrides."""
+    over, out_, used = cfg.get("agent_pokemon") or {}, {}, set()
+    lower = {k.lower(): (k, v) for k, v in POKEMON.items()}
+    for x in agents:
+        if over.get(x["name"]):
+            n = over[x["name"]]
+            n, d = lower.get(n.lower(), (n, None))
+            out_[x["name"]] = (n, d)
+            used.add(n)
+    for x in agents:
+        if x["name"] in out_:
+            continue
+        n = ROLE_POKEMON.get(x.get("extends") or "") or ROLE_POKEMON.get(x["name"])
+        if not n or n in used:
+            i = zlib.crc32(x["name"].encode()) % len(POKEMON_POOL)
+            order = [POKEMON_POOL[(i + k) % len(POKEMON_POOL)] for k in range(len(POKEMON_POOL))]
+            n = next((c for c in order if c not in used), None) or next(
+                (c for c in POKEMON if c not in used), x["name"])  # ponytail: >48 agents reuse the agent name
+        used.add(n)
+        out_[x["name"]] = (n, POKEMON.get(n))
+    return out_
+
+
 def validate_git_cfg(g):
     if not isinstance(g, dict):
         return ["git must be an object"]
@@ -1639,6 +1698,56 @@ def validate_git_cfg(g):
 
 def emit(obj):
     print(json.dumps(obj, indent=2))
+
+
+def agent_ident(ctx, cfg, run, base):
+    """Commit identity for a team agent (base name). None when git.agent_identity is off.
+    Reads git config user.name/user.email locally; the email only ever goes into local git flags."""
+    if not cfg.get("agent_identity", True):
+        return None
+    if not any(x["name"] == base for x in run["team"]["agents"]):
+        raise OrchError(f"unknown team agent {base!r}")
+    gc = lambda k: (run_git(["config", k], str(ctx.project)).stdout or "").strip()  # noqa: E731
+    owner = cfg.get("agent_owner") or gc("user.name") or "orch"
+    poke, dex = team_pokemon(cfg, run["team"]["agents"])[base]
+    name = (cfg.get("agent_name_format") or "{pokemon} {agent} agent").replace("{owner}", owner) \
+        .replace("{pokemon}", poke).replace("{agent}", base)
+    user, warn = gc("user.email"), None
+    part = re.sub("[^a-z0-9._-]", "-", base.lower())
+    if (cfg.get("agent_emails") or {}).get(base):
+        email = cfg["agent_emails"][base]
+    elif "@" not in user:
+        email, warn = f"{part}@agents.invalid", "git config user.email is empty; using a placeholder address"
+    elif cfg.get("agent_email_mode", "plus") == "same":
+        email = user
+    else:
+        local, _, dom = user.rpartition("@")
+        email = f"{local}+{part}@{dom}"
+    return {"agent": base, "pokemon": poke, "dex": dex, "name": name, "email": email, "trailer": f"Co-authored-by: {name} <{email}>",
+            "commit_flags": ["-c", f"user.name={name}", "-c", f"user.email={email}"],
+            "env": {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email}, "_warn": warn}
+
+
+def branch_emails(ctx, cfg, a, run, br):
+    base = effective_base(a, run, cfg)
+    r = run_git(["log", f"{cfg.get('remote', 'origin')}/{base}..{br}", "--format=%ae"], str(ctx.project))
+    return {x.strip().lower() for x in (r.stdout or "").splitlines() if x.strip()} if r.returncode == 0 else set()
+
+
+def cmd_git_identity(ctx, a):
+    run = ctx.load_run(a.run)
+    cfg = git_cfg(ctx, run)
+    if not cfg.get("enabled"):
+        raise OrchError(OFF_MSG)
+    if not cfg.get("agent_identity", True):
+        raise OrchError("git.agent_identity is false; commits use the default git identity")
+    bases = [a.agent] if a.agent else [x["name"] for x in run["team"]["agents"] if x["name"] != "orchestrator"]
+    ids = [agent_ident(ctx, cfg, run, b) for b in bases]
+    warns = sorted({i.pop("_warn") for i in ids if i["_warn"]})
+    for i in ids:
+        i.pop("_warn", None)
+    emit({"identities": ids, "warnings": warns})
+    return 0
 
 
 def v2_log(ctx, run, event, **data):
@@ -2170,6 +2279,8 @@ def new_task(title, agent, depends_on, owns, description, acceptance, git):
 
 
 def cmd_git(ctx, a):
+    if a.action == "identity":
+        return cmd_git_identity(ctx, a)
     if a.action == "detect":
         return cmd_git_detect(ctx, a)
     return {"plan": cmd_git_plan, "health": cmd_git_health}[a.action](ctx, a)
@@ -2243,6 +2354,8 @@ def cmd_pr_open(ctx, a):
     outside = [x for x in files if not owned_by(x, globs)]
     if outside:
         raise OrchError(f"files outside {tid}'s ownership: {', '.join(outside)}")
+    idn = agent_ident(ctx, cfg, run, t["agent"]) if t["agent"] != "orchestrator" else None
+    bad = sorted(branch_emails(ctx, cfg, a, run, br) - {idn["email"].lower()}) if idn else []
     ptype = a.type or "feat"
     title = a.title or f"{ptype}: {t['title']} [{tid}]"
     push = ["git", "push", "-u", remote, br]
@@ -2259,7 +2372,8 @@ def cmd_pr_open(ctx, a):
     head = run_git(["rev-parse", br], cwd).stdout.strip()
     out_ = {"task": tid, "branch": br, "pushed": False, "existing": existing,
             "pr": ({k: old.get(k) for k in ("number", "url", "state", "head_sha")} if existing else None),
-            "warnings": []}
+            "warnings": [],
+            "identity_warnings": [f"commit author {e} is not {t['agent']}'s expected {idn['email']}" for e in bad]}
     if a.dry_run:
         out_.update(dry_run=True, commands=cmds)
         emit(out_)
@@ -2453,6 +2567,15 @@ def cmd_pr_merge(ctx, a):
     argv = ["gh", "pr", "merge", str(pr["number"]), "-R", repo, f"--{method}"] + \
         (["--delete-branch"] if cfg.get("delete_branch", True) else []) + \
         ["--match-head-commit", ev["pr"]["head_sha"]]
+    if method == "squash" and t.get("branch"):
+        emails = branch_emails(ctx, cfg, a, run, t["branch"])
+        author = (agent_ident(ctx, cfg, run, t["agent"]) or {}).get("email", "").lower()
+        trailers = [i["trailer"] for x in run["team"]["agents"] if x["name"] not in (t["agent"], "orchestrator")
+                    for i in [agent_ident(ctx, cfg, run, x["name"])] if i and i["email"].lower() in emails
+                    and i["email"].lower() != author]
+        if trailers:
+            argv += ["--body", "\n".join(trailers)]
+            out_["co_authors"] = trailers
     if a.dry_run:
         out_.update(dry_run=True, commands=[{"argv": argv}])
         emit(out_)
@@ -2948,7 +3071,8 @@ def build_parser():
     s.add_argument("--limit", type=int, default=30)
 
     s = sub.add_parser("git", help="v2: detect|plan|health (GitHub repo setup and main health)")
-    s.add_argument("action", choices=["detect", "plan", "health"])
+    s.add_argument("action", choices=["detect", "plan", "health", "identity"])
+    s.add_argument("agent", nargs="?", help="identity: team agent base name (default: all)")
     s.add_argument("--run")
     s.add_argument("--base")
     s.add_argument("--var", action="append", default=[], help="NAME=VALUE (repeatable)")

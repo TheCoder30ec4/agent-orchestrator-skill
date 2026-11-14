@@ -31,7 +31,13 @@ Add exactly one new top-level key, `git`. No other top-level keys change. Deploy
   "secret_scanning": true,
   "sonar": false,
   "health_fail_on": ["critical", "high"],
-  "deploy_requires_approval": true
+  "deploy_requires_approval": true,
+  "agent_identity": true,
+  "agent_owner": "",
+  "agent_name_format": "{pokemon} {agent} agent",
+  "agent_email_mode": "plus",
+  "agent_emails": {},
+  "agent_pokemon": {}
 }
 ```
 
@@ -52,6 +58,12 @@ Add exactly one new top-level key, `git`. No other top-level keys change. Deploy
 | `git.secret_scanning` | bool | `true` | Enable secret scanning and push protection where the plan allows it. |
 | `git.sonar` | bool | `false` | Write the optional `sonar.yml`. Sonar is never a required check. |
 | `git.health_fail_on` | list of `critical`, `high`, `medium`, `low` | `["critical", "high"]` | Code-scanning and Dependabot severities that make `git health` unhealthy. Every open secret-scanning alert is unhealthy, whatever this list says. |
+| `git.agent_identity` | bool | `true` | Agent commits are authored under the agent's own name and email (section 3.10). False turns identity off everywhere. |
+| `git.agent_name_format` | str | `"{pokemon} {agent} agent"` | Display name template. `{agent}` is the team agent's base name; `{pokemon}` and `{owner}` also available. |
+| `git.agent_pokemon` | object | `{}` | agent name to Pokemon name; overrides the built-in choice. Plain text, no newlines or `${{`. |
+| `git.agent_owner` | str | `""` | `{owner}`. Empty means `git config user.name`, then `"orch"`. |
+| `git.agent_email_mode` | `plus` or `same` | `"plus"` | `plus`: `<local>+<agent>@<domain>` from `git config user.email`. `same`: every agent uses that exact email. Empty user email falls back to `<agent>@agents.invalid` with a warning. |
+| `git.agent_emails` | object | `{}` | agent name to email; highest priority. Use it for Gravatar or GitHub noreply addresses. |
 | `git.deploy_requires_approval` | bool, only `true` allowed | `true` | Deploy is always gated by the user. Generated environments always get required reviewers, and `deploy plan --apply` always needs `--yes`. Setting it to `false` is a config error: `plan --check` rejects it, and any v2 command exits 1 with `git.deploy_requires_approval cannot be disabled`. |
 
 **Merge rule (a cli change in `Ctx._config`).** Today a top-level key is replaced as a whole. For dict-valued keys (only `git` for now), merge one level deep instead:
@@ -521,6 +533,28 @@ Secrets are never in `settings_commands`. Each one appears in `credentials[].sto
 - Exit 0 with a warning when required-reviewer protection is unavailable (private repo on the free plan): `environment reviewers need a paid plan on private repos; deploys are NOT gated by GitHub. Use workflow_dispatch only and ask the user before each run`.
 
 There is no `deploy run` command. Deploys happen when the generated workflow runs (on push to base, or on `workflow_dispatch`), and each run waits for an environment reviewer, the human, to approve it in GitHub.
+
+---
+
+### 3.10 `git identity [AGENT] [--run ID]`
+
+Needs `git.enabled`. `AGENT` is a team agent's base name; without it, every team agent except `orchestrator` is listed. Exit 1 if `git.agent_identity` is false or the agent is unknown.
+
+Name: `agent_name_format` with `{pokemon}`, `{owner}` (`git.agent_owner`, else `git config user.name`, else `orch`) and `{agent}`. Pokemon, in priority order: `git.agent_pokemon[agent]`; the built-in `ROLE_POKEMON` table keyed by the agent's `extends` role, then by its own name; otherwise a deterministic pick (`zlib.crc32` of the name) from a pool of 20 with linear probing, so no two agents in a run share one (a role-mapped agent whose Pokemon is already taken also falls back to the pool). Each identity carries `pokemon` and `dex`. Email, in priority order: `agent_emails[agent]`; `same` mode gives the user's email; otherwise plus-addressing `<local>+<agent>@<domain>` (agent part sanitised to `[a-z0-9._-]`); with no `git config user.email`, `<agent>@agents.invalid` and a warning. The email is printed only here and is used only in local git commands.
+
+```json
+{"identities": [{"agent": "api", "pokemon": "Machamp", "dex": 68, "name": "Machamp api agent", "email": "ch.v+api@example.com",
+  "trailer": "Co-authored-by: Machamp api agent <ch.v+api@example.com>",
+  "commit_flags": ["-c", "user.name=Machamp api agent", "-c", "user.email=ch.v+api@example.com"],
+  "env": {"GIT_AUTHOR_NAME": "Machamp api agent", "GIT_AUTHOR_EMAIL": "ch.v+api@example.com"}}],
+ "warnings": []}
+```
+
+Avatars: `scripts/fetch_pokemon_sprites.py` (standalone, not part of the plugin) downloads official artwork from the PokeAPI sprites repo to `~/.claude/orchestrator/avatars/<pokemon>.png` (`--all`, `--pokemon`, `--dry-run`; it imports the table from `orch.py` and refuses a destination inside the checkout). To show them on GitHub, register each `you+agent@...` address at Gravatar and upload the matching image. Sprites are third-party copyrighted artwork (Nintendo / Game Freak): personal use only, kept out of the repo on purpose; the plugin ships names, never images.
+
+Agents commit with `git <commit_flags> commit`, using conventional commits plus the `Orch-Task` trailer and no Claude co-author trailer. `task start` prints `commit with: git <flags> commit`. `pr open` adds `identity_warnings` (commit author emails on `<base>..HEAD` other than the task agent's; empty when fine or identity is off). `pr merge` with squash adds `--body` with `Co-authored-by` trailers for the other agents who authored commits on the branch (output key `co_authors`).
+
+**Avatars.** Git sets only a name and email. GitHub links a commit to an account by email, so plus addresses are not linked unless the user adds them to the account: the commit shows the agent's name with a default avatar. A real avatar per agent needs each plus address registered at Gravatar (the same inbox receives them) with an image uploaded. In `same` mode all agents appear as the user's own account.
 
 ---
 

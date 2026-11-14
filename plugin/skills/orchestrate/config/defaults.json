@@ -28,6 +28,12 @@
     "secret_scanning": true,
     "sonar": false,
     "health_fail_on": ["critical", "high"],
-    "deploy_requires_approval": true
+    "deploy_requires_approval": true,
+    "agent_identity": true,
+    "agent_owner": "",
+    "agent_name_format": "{pokemon} {agent} agent",
+    "agent_email_mode": "plus",
+    "agent_emails": {},
+    "agent_pokemon": {}
   }
 }

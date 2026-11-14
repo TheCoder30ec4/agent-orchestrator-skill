@@ -554,7 +554,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.1.0")
+        self.assertEqual(orch.VERSION, "2.3.0")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()
@@ -1138,6 +1138,135 @@ ANS = {"target": "vercel", "environments": ["staging", "production"], "approvers
        "variables": {"production": {"VERCEL_ORG_ID": "team_x"}}}
 
 
+class IdentityTests(PrBase):
+    def setUp(self):
+        super().setUp()
+        self.fake.git_on("config user.name", "Ch Varun\n")
+        self.fake.git_on("config user.email", "ch.v@example.com\n")
+
+    def ident(self, agent="api"):
+        return self.j("git", "identity", agent)["identities"][0]
+
+    def test_plus_address_and_flags(self):
+        i = self.ident()
+        self.assertEqual((i["agent"], i["name"], i["email"]), ("api", "Machamp api agent", "ch.v+api@example.com"))
+        self.assertEqual(i["commit_flags"], ["-c", "user.name=Machamp api agent", "-c", "user.email=ch.v+api@example.com"])
+        self.assertEqual(i["env"]["GIT_AUTHOR_EMAIL"], "ch.v+api@example.com")
+        self.assertEqual(i["trailer"], "Co-authored-by: Machamp api agent <ch.v+api@example.com>")
+        out = self.j("git", "identity")
+        self.assertEqual([x["agent"] for x in out["identities"]], ["api", "rev", "guardian"])
+        self.assertEqual(out["warnings"], [])
+        self.assertIn("unknown team agent", self.err("git", "identity", "nope"))
+
+    def test_sanitise_and_override(self):
+        self.patch_run(lambda r: r["git"]["config"].update(agent_emails={"rev": "1+rev@users.noreply.github.com"}))
+        self.patch_run(lambda r: r["team"]["agents"][0].update(name="Api Q!"))
+        self.assertEqual(self.ident("Api Q!")["email"], "ch.v+api-q-@example.com")
+        self.assertEqual(self.ident("rev")["email"], "1+rev@users.noreply.github.com")
+
+    def test_same_mode(self):
+        self.patch_run(lambda r: r["git"]["config"].update(agent_email_mode="same"))
+        self.assertEqual(self.ident()["email"], "ch.v@example.com")
+
+    def test_empty_email_fallback_warns(self):
+        self.fake.git_on("config user.email", "\n")
+        out = self.j("git", "identity", "api")
+        self.assertEqual(out["identities"][0]["email"], "api@agents.invalid")
+        self.assertEqual(len(out["warnings"]), 1)
+
+    def test_name_format_and_owner(self):
+        self.patch_run(lambda r: r["git"]["config"].update(agent_owner="Zed", agent_name_format="{agent} by {owner}"))
+        self.assertEqual(self.ident()["name"], "api by Zed")
+        self.patch_run(lambda r: r["git"]["config"].pop("agent_owner"))
+        self.assertEqual(self.ident()["name"], "api by Ch Varun")
+        self.fake.git_on("config user.name", "\n")
+        self.assertEqual(self.ident()["name"], "api by orch")
+
+    def test_default_format_and_pokemon_fields(self):
+        i = self.ident()
+        self.assertEqual((i["pokemon"], i["dex"]), ("Machamp", 68))
+        self.assertEqual(self.ident("rev")["name"], "Pikachu rev agent")
+        self.assertEqual(self.ident("rev")["dex"], 25)
+
+    def test_owner_token_still_works(self):
+        self.patch_run(lambda r: r["git"]["config"].update(agent_name_format="{owner} {agent} agent"))
+        self.assertEqual(self.ident()["name"], "Ch Varun api agent")
+
+    def test_role_mapping_and_hash_fallback(self):
+        ag = [{"name": "architect", "extends": "architect"}, {"name": "x1", "extends": "nope"},
+              {"name": "x2"}, {"name": "ui", "extends": "frontend"}, {"name": "ui2", "extends": "frontend"}]
+        a = orch.team_pokemon({}, ag)
+        self.assertEqual(a["architect"][0], "Alakazam")
+        self.assertEqual(a["ui"][0], "Eevee")
+        self.assertEqual(a, orch.team_pokemon({}, ag))
+        names = [v[0] for v in a.values()]
+        self.assertEqual(len(set(names)), len(names))  # ui2 collides on role, gets a pool pick
+        many = [{"name": f"w{i}"} for i in range(len(orch.POKEMON_POOL))]
+        got = [v[0] for v in orch.team_pokemon({}, many).values()]
+        self.assertEqual(sorted(got), sorted(orch.POKEMON_POOL))
+
+    def test_agent_pokemon_override_and_validation(self):
+        self.patch_run(lambda r: r["git"]["config"].update(agent_pokemon={"api": "pikachu", "rev": "Homer"}))
+        i = self.ident()
+        self.assertEqual((i["name"], i["dex"]), ("Pikachu api agent", 25))
+        self.assertEqual((self.ident("rev")["name"], self.ident("rev")["dex"]), ("Homer rev agent", None))
+        self.assertEqual(orch.validate_git_cfg({"agent_pokemon": {"a": "Mew"}}), [])
+        for bad in ({"a": "Mew\nX"}, {"a": "${{ x }}"}, {"a": ""}, ["Mew"]):
+            self.assertTrue(orch.validate_git_cfg({"agent_pokemon": bad}), bad)
+
+    def test_off_switch(self):
+        self.patch_run(lambda r: r["git"]["config"].update(agent_identity=False))
+        self.assertIn("agent_identity is false", self.err("git", "identity"))
+        self.assertNotIn("commit with:", self.cli("task", "start", "T2")[1])
+
+    def test_task_start_line(self):
+        self.patch_run(lambda r: r["tasks"]["T1"].update(status="pending"))
+        out = self.cli("task", "start", "T1")[1]
+        self.assertIn("commit with: git -c 'user.name=Machamp api agent' -c user.email=ch.v+api@example.com commit", out)
+
+    def test_pr_open_identity_warnings(self):
+        self.fake.git_on("log ", "ch.v+api@example.com\n")
+        self.assertEqual(self.open_pr()["identity_warnings"], [])
+
+    def test_pr_open_identity_warning_present(self):
+        self.fake.git_on("log ", "ch.v+api@example.com\nme@real.com\n")
+        w = self.open_pr()["identity_warnings"]
+        self.assertEqual(len(w), 1)
+        self.assertIn("me@real.com", w[0])
+
+    def test_pr_open_no_warnings_when_off(self):
+        self.patch_run(lambda r: r["git"]["config"].update(agent_identity=False))
+        self.fake.git_on("log ", "me@real.com\n")
+        self.assertEqual(self.open_pr()["identity_warnings"], [])
+
+    def test_merge_co_author_trailers(self):
+        self.open_pr()
+        self.set_view()
+        self.review("approve", body="ok")
+        self.fake.git_on("log ", "ch.v+api@example.com\nch.v+guardian@example.com\n")
+        out = self.j("pr", "merge", "T1", "--dry-run")
+        argv = out["commands"][0]["argv"]
+        body = argv[argv.index("--body") + 1]
+        self.assertEqual(body.splitlines(), out["co_authors"])
+        self.assertNotIn("api agent", body)
+        self.assertIn("Co-authored-by: Blastoise guardian agent <ch.v+guardian@example.com>", body)
+
+    def test_merge_no_trailers_when_author_only(self):
+        self.open_pr()
+        self.set_view()
+        self.review("approve", body="ok")
+        self.fake.git_on("log ", "ch.v+api@example.com\n")
+        self.assertNotIn("--body", self.j("pr", "merge", "T1", "--dry-run")["commands"][0]["argv"])
+
+    def test_config_validation(self):
+        for bad in ({"agent_identity": "yes"}, {"agent_email_mode": "x"}, {"agent_emails": {"a": "nope"}}):
+            self.assertTrue(orch.validate_git_cfg(bad), bad)
+        self.assertEqual(orch.validate_git_cfg({"agent_identity": False, "agent_email_mode": "same", "agent_name_format": "{agent}", "agent_owner": "",
+                                                "agent_emails": {"a": "a@b.c"}}), [])
+        d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())["git"]
+        self.assertEqual((d["agent_identity"], d["agent_email_mode"], d["agent_emails"]), (True, "plus", {}))
+
+
 class DeployTests(V2Base):
     def setUp(self):
         super().setUp()
@@ -1359,3 +1488,28 @@ class GuardTests(V2Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FetchSpritesTests(unittest.TestCase):
+    FETCH = ROOT / "scripts" / "fetch_pokemon_sprites.py"
+
+    def run_fetch(self, *args):
+        p = subprocess.run([sys.executable, str(self.FETCH), *args], capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+
+    def test_dry_run_prints_urls(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = self.run_fetch("--dry-run", "--dest", d, "--pokemon", "Pikachu")
+        self.assertEqual(rc, 0)
+        self.assertIn("official-artwork/25.png", out)
+
+    def test_all_dry_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = self.run_fetch("--dry-run", "--dest", d, "--all")
+        self.assertEqual(rc, 0)
+        self.assertIn("official-artwork/376.png", out)
+
+    def test_refuses_dest_inside_repo(self):
+        rc, _, err = self.run_fetch("--dry-run", "--dest", str(ROOT / "avatars"), "--pokemon", "Mew")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("inside the repo", err)

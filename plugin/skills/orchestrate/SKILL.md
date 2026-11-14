@@ -162,7 +162,7 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
 ## PR loop (v2, per task, only when `git.enabled`)
 Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge` are denied by the Bash guard; use only these commands.
 1. `ORCH task start T` records the branch (`orch/<run>/<t>-<slug>`).
-2. **Author**: `git switch -c <branch> <remote>/<base>`, commit with conventional commits plus the trailer `Orch-Task: <run>/<T>`, then `ORCH pr open T` (it pushes and opens the PR; never force-push).
+2. **Author**: `git switch -c <branch> <remote>/<base>`, commit with conventional commits plus the trailer `Orch-Task: <run>/<T>`, then `ORCH pr open T` (it pushes and opens the PR; never force-push). Put the commit flags (from `ORCH git identity <agent>` or the `commit with:` line of `task start`) in each author's delegation message; the author commits with `git <commit_flags> commit`, never adds a Claude co-author trailer, and `pr open` returns `identity_warnings` if a commit has another author.
 3. **Reviewer** (a different agent, read-only): reads `gh pr diff`, checks it against the acceptance criteria and contracts, then `ORCH pr review T --verdict approve|changes [--body-file F]`. A `changes` verdict needs actionable comments. Authors cannot review their own PR.
 4. On `changes`, the author fixes and runs `ORCH pr open T` again (it pushes to the same PR and voids the old verdict). Repeat until `approve`.
 5. **Escalation.** `pr review` exits 3 with `escalated: true` once `max_review_rounds` reviews have been posted without approval. Stop and ask the user before any further round.
@@ -170,6 +170,8 @@ Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge
 7. Poll `ORCH pr status T` (or `--all`) until `gate.ready`. `blocked_by` says what is missing.
 8. `ORCH pr merge T` (main session only). It exits 3 if the gate is not met. If `git.auto_merge` is false it needs `--yes`, which means the user approved this merge. Use `--dry-run` to preview.
 9. `ORCH task done T --report -`. Merging does not mark the task done.
+
+**Agent identity.** Commits are authored as `<Pokemon> <agent> agent` with the user's own email plus-addressed (`local+agent@domain`; `git.agent_email_mode: same` uses the exact email). GitHub shows an avatar only for an email linked to an account or a Gravatar: to get real avatars, set `git.agent_emails` to Gravatar-registered or GitHub noreply addresses, or use a bot account. Squash merges keep agent credit through `Co-authored-by` trailers (or set `merge_method` to `rebase` to keep authors on base).
 
 ## Main health (v2)
 Run `ORCH git health` after each merge and before `run close`. Exit 0 is healthy; exit 3 is unhealthy (failing CI on base, or blocking code-scanning, Dependabot or secret alerts). If unhealthy, run `ORCH git health --create-tasks` to add `main-guardian` tasks (add a `main-guardian` agent first with `team create` if none exists). Those tasks go through the same PR loop. Do not close the run while base is unhealthy unless the user accepts that.
