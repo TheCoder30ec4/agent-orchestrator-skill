@@ -189,7 +189,7 @@ This command only reads, and it ignores `git.enabled`. The run is optional. If a
 - gh:
   - `gh --version`
   - `gh auth status`
-  - `gh repo view -R o/r --json nameWithOwner,defaultBranchRef,visibility,isEmpty,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`
+  - `gh repo view o/r --json nameWithOwner,defaultBranchRef,visibility,isEmpty,viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed`
   - `gh api repos/o/r` (for `security_and_analysis`)
   - `gh api repos/o/r/rulesets`
   - `gh api repos/o/r/branches/<base>/protection` (404 means none)
@@ -263,7 +263,7 @@ This computes the repo setup. The run is optional. With no flags it is a pure dr
 
    | id | argv (shape) | Condition |
    |---|---|---|
-   | `bootstrap` | `git push -u <remote> HEAD:<base>` | Remote `isEmpty`. Needs a local commit, otherwise exit 1 `make an initial commit first`. |
+   | `bootstrap` | `git push -u <remote> HEAD:<base>` | Remote `isEmpty`. Needs a local commit: dry-run marks the step BLOCKED with a warning `make an initial commit first`; `--apply` exits 1 with that message. |
    | `merge-settings` | `gh repo edit o/r --enable-squash-merge --delete-branch-on-merge` (plus the flag for `merge_method` if it is not squash) | Missing settings. Brownfield only enables and never disables. |
    | `security` | `gh api -X PATCH repos/o/r --input -` with stdin `{"security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}` | `git.secret_scanning` and not already enabled |
    | `dependabot-alerts` | `gh api -X PUT repos/o/r/vulnerability-alerts` | `git.dependabot` |

@@ -24,7 +24,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
@@ -1937,13 +1937,14 @@ def do_detect(ctx, cfg, run):
     prot = False
     usable = d["git_repo"] and repo and gh["installed"] and gh["authenticated"] and not old
     if usable:
-        view = gh_try(["repo", "view", "-R", repo, "--json",
+        view = gh_try(["repo", "view", repo, "--json",  # repo view takes OWNER/REPO positionally, no -R
                        "nameWithOwner,defaultBranchRef,visibility,isEmpty,viewerPermission,"
                        "deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"],
                       warns, "gh repo view")
         api = gh_try(["api", f"repos/{repo}"], warns, "gh api repo")
         rulesets = gh_try(["api", f"repos/{repo}/rulesets"], warns, "rulesets")
-    default = ((view or {}).get("defaultBranchRef") or {}).get("name") or cfg.get("default_branch", "main")
+    remote_default = ((view or {}).get("defaultBranchRef") or {}).get("name") or None  # "" on an empty repo
+    default = remote_default or cfg.get("default_branch", "main")
     if usable:
         p_ = gh_try(["api", f"repos/{repo}/branches/{default}/protection"], warns,
                     "branch protection", quiet404=True)
@@ -1973,7 +1974,7 @@ def do_detect(ctx, cfg, run):
     d.update({
         "repo": repo, "visibility": (v.get("visibility") or "").lower() or None,
         "permission": v.get("viewerPermission"),
-        "default_branch": default if view else None, "base_branch": default, "empty": v.get("isEmpty"),
+        "default_branch": remote_default, "base_branch": default, "empty": v.get("isEmpty"),
         "mode": mode,
         "signals": {"commits": commits, "tracked_files": tracked, "branches": branches,
                     "open_prs": len(prs) if isinstance(prs, list) else None, "workflows": wf,
@@ -2128,10 +2129,15 @@ def cmd_git_plan(ctx, a):
     cmds, skipped = [], []
     if d["empty"]:
         cnt = d["signals"]["commits"] or 0
-        if cnt < 1:
+        if cnt < 1 and a.apply:
             raise OrchError("make an initial commit first")
+        if cnt < 1:
+            warns.append("remote is empty and there is no local commit: make an initial commit first "
+                         "(git add -A && git commit -m 'chore: initial commit'); 'bootstrap' cannot run until then")
         cmds.append({"id": "bootstrap", "argv": ["git", "push", "-u", remote, f"HEAD:{base}"],
-                     "why": "empty remote: push the initial commit to the base branch", "status": "pending"})
+                     "why": "empty remote: push the initial commit to the base branch"
+                            + (" (BLOCKED: no local commit yet)" if cnt < 1 else ""),
+                     "status": "pending"})
     flags = ["--enable-squash-merge"] + ({"merge": ["--enable-merge-commit"], "rebase": ["--enable-rebase-merge"]}
                                          .get(method, []))
     if cfg.get("delete_branch", True):

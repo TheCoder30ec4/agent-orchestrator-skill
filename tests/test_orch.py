@@ -554,7 +554,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.3.0")
+        self.assertEqual(orch.VERSION, "2.3.1")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()
@@ -838,7 +838,9 @@ class GitPlanTests(DetectTests):
         out = self.j("git", "plan")
         self.assertEqual(out["commands"][0]["argv"], ["git", "push", "-u", "origin", "HEAD:trunk"])
         self.fake.git_on("rev-list --count", "0\n")
-        self.assertIn("make an initial commit first", self.err("git", "plan"))
+        out = self.j("git", "plan")  # dry-run still plans, but says what is missing
+        self.assertTrue(any("make an initial commit first" in w for w in out["warnings"]))
+        self.assertIn("BLOCKED", out["commands"][0]["why"])
 
     def test_merge_method_merge_drops_linear_history(self):
         self.prime()
@@ -1136,6 +1138,82 @@ class PrStatusMergeTests(PrBase):
 ANS = {"target": "vercel", "environments": ["staging", "production"], "approvers": ["alice"],
        "smoke_urls": {"staging": "https://s.example", "production": "https://p.example"},
        "variables": {"production": {"VERCEL_ORG_ID": "team_x"}}}
+
+
+# Flags the real gh 2.x accepts per subcommand (checked with `gh <cmd> --help`).
+GH_FLAGS = {
+    ("repo", "view"): {"--json"},                 # OWNER/REPO is positional; no -R
+    ("repo", "edit"): {"--enable-squash-merge", "--enable-merge-commit", "--enable-rebase-merge",
+                       "--delete-branch-on-merge"},
+    ("api",): {"-X", "--input", "-f", "-F", "--jq", "--method"},  # no -R
+    ("pr", "create"): {"-R", "--base", "--head", "--title", "--body-file", "--draft"},
+    ("pr", "review"): {"-R", "--comment", "--approve", "--request-changes", "--body-file"},
+    ("pr", "view"): {"-R", "--json"},
+    ("pr", "list"): {"-R", "--state", "--json", "--limit"},
+    ("pr", "merge"): {"-R", "--squash", "--merge", "--rebase", "--delete-branch", "--match-head-commit", "--body"},
+    ("run", "list"): {"-R", "--branch", "--limit", "--json"},
+    ("secret", "list"): {"-R", "--env", "--json"},
+    ("variable", "list"): {"-R", "--env", "--json"},
+    ("variable", "set"): {"-R", "--env", "--body"},
+}
+GH_JSON = {
+    ("repo", "view"): {"nameWithOwner", "defaultBranchRef", "visibility", "isEmpty", "viewerPermission",
+                       "deleteBranchOnMerge", "squashMergeAllowed", "mergeCommitAllowed", "rebaseMergeAllowed"},
+    ("run", "list"): {"databaseId", "workflowName", "status", "conclusion", "headSha", "url", "createdAt"},
+    ("pr", "view"): {"number", "url", "state", "isDraft", "headRefOid", "baseRefName", "mergeable",
+                     "mergeStateStatus", "statusCheckRollup", "files", "mergedAt", "mergeCommit"},
+}
+
+
+def assert_gh_shapes(tc, calls):
+    """Every recorded gh argv uses only flags that subcommand really has."""
+    for args in calls:
+        if args[0] in ("--version", "auth"):
+            continue
+        key = (args[0],) if args[0] == "api" else tuple(args[:2])
+        tc.assertIn(key, GH_FLAGS, f"unaudited gh call: {args}")
+        flags = [x for x in args[len(key):] if x.startswith("-") and not x.startswith("--body=") and x != "-"]
+        tc.assertFalse(set(flags) - GH_FLAGS[key], f"bad flag in {args}")
+        if key in GH_JSON and "--json" in args:
+            tc.assertFalse(set(args[args.index("--json") + 1].split(",")) - GH_JSON[key], f"bad --json in {args}")
+        if key == ("repo", "view"):
+            tc.assertRegex(args[2], r"^[\w.-]+/[\w.-]+$")
+
+
+class ArgvShapeTests(PrBase):
+    def test_detect_plan_health_pr_flow_shapes(self):
+        f = self.fake
+        f.gh_on("repo view", json.dumps({"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"},
+                                          "visibility": "PUBLIC", "isEmpty": False, "viewerPermission": "ADMIN"}))
+        f.gh_on("run list", "[]")
+        for a in (("git", "detect"), ("git", "plan"), ("git", "health")):
+            self.cli(*a)
+        self.open_pr()
+        self.set_view()
+        self.review("approve", body="ok")
+        self.cli("pr", "status", "T1")
+        self.cli("pr", "merge", "T1")
+        self.assertIn("repo view o/r --json nameWithOwner,defaultBranchRef,visibility,isEmpty,"
+                      "viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,"
+                      "rebaseMergeAllowed", f.gh_argvs())
+        assert_gh_shapes(self, [a for a, _ in f.gh_calls])
+        seen = {tuple(a[:2]) for a, _ in f.gh_calls}
+        for need in (("repo", "view"), ("run", "list"), ("pr", "create"), ("pr", "review"), ("pr", "merge")):
+            self.assertIn(need, seen)
+
+    def test_empty_repo_detect(self):
+        f = self.fake
+        f.git_on("rev-list --count", "0\n")
+        f.gh_on("repo view", json.dumps({"nameWithOwner": "o/r", "defaultBranchRef": {"name": ""},
+                                          "visibility": "PUBLIC", "isEmpty": True, "viewerPermission": "ADMIN"}))
+        f.gh_on("branches/main/protection", orch.OrchError("gh api: Not Found (HTTP 404)"))
+        d = self.j("git", "detect")
+        self.assertEqual((d["visibility"], d["empty"], d["permission"], d["default_branch"], d["mode"]),
+                         ("public", True, "ADMIN", None, "greenfield"))
+        self.assertEqual(d["base_branch"], "main")
+        plan = self.j("git", "plan")
+        self.assertEqual(plan["commands"][0]["id"], "bootstrap")
+        self.assertTrue(any("initial commit" in w for w in plan["warnings"]))
 
 
 class IdentityTests(PrBase):

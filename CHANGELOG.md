@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-11-14
+
+### Fixed
+- gh invocations verified against the real CLI. `git detect` called `gh repo view -R OWNER/REPO`, which does not exist (the repo is positional), so every detect field came back null. Empty repos (`defaultBranchRef.name == ""`) now report `default_branch: null`, `empty: true`.
+- `git plan` on an empty remote with no local commit now plans with a clear BLOCKED bootstrap warning in dry-run instead of failing; `--apply` still stops with `make an initial commit first`.
+
+### Added
+- argv-shape tests for every gh call site.
+
 ## [2.3.0] - 2026-11-14
 
 ### Changed
