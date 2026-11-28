@@ -45,12 +45,16 @@ The factory never overwrites a file it did not generate. To regenerate one of it
 {"id": "T3", "title": "Implement task CRUD API", "agent": "api",
  "depends_on": ["T1"], "owns": ["backend/app/tasks/**"],
  "description": "what to do, precisely", "acceptance": ["pytest -q backend passes"], "weight": 2,
- "model": "haiku", "size": "M"}
+ "model": "haiku", "size": "M",
+ "verify": ["pytest -q backend"]}
 ```
 
 - `agent` is a team member's name, or `orchestrator` for work you do yourself (integration, final checks).
 - `owns` narrows the agent's ownership for this task. Leave it out to use the agent's.
 - `weight` is used for the critical path.
+- `verify` is a list of shell commands run by `task done` in the project (or `--cwd` worktree). All must exit 0 within `verify_timeout` (600s). Required for code agents (those with a `discipline`). A follow-up added without `--verify` reuses the commands already approved for that agent.
+- Unknown keys in the plan, a task or an agent are errors.
+- Ownership globs: `**` crosses folders, `*` and `?` stay inside one; a directory name owns its contents. `must_not_modify` matches broadly.
 - `model` (`haiku`, `sonnet`, `opus`, `fable`) overrides the agent's model. `task start` prints the model for the Agent call; from the third attempt it is one tier higher.
 - `size` (`S`, `M`, `L`) is the expected usage cost and turns on budget planning.
 
@@ -108,9 +112,8 @@ End your final message with the ORCH_REPORT block (task "<ID>").
 ````
 
 Pass the report to `ORCH task done <id> --report -`. It checks:
-- that the report has all 8 fields
-- that the reported status is done
-- that every file in `files_changed` is inside the agent's ownership
+- it **refuses** a task that is not in progress, has unfinished dependencies, reports a status other than done, or whose `verify` commands fail
+- it warns about missing report fields, and about files outside ownership (from the report, and from what really changed in git)
 
 Warnings mean you must look before you accept the work.
 
@@ -149,6 +152,7 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | Command | Purpose |
 |---|---|
 | `env [--json]` | environment and capability report with fallbacks |
+| `doctor` | anything that would break a run or disable a protection |
 | `init` | create `.claude/orchestrator/` and `.claude/agents/` |
 | `plan --check FILE [--mermaid] [--json] [--left PCT]` | validate a plan; tree, waves, critical path, session split |
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |

@@ -13,9 +13,11 @@ import contextlib
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import shlex
 import shutil
+import signal
 import string
 import subprocess
 import sys
@@ -25,7 +27,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-VERSION = "2.4.1"
+VERSION = "2.5.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
@@ -73,6 +75,17 @@ FM_KEYS = {"name", "description", "tools", "disallowedTools", "model", "permissi
            "experimental"}
 SPEC_FM = ["tools", "disallowedTools", "model", "permissionMode", "maxTurns", "skills",
            "memory", "background", "effort", "isolation", "color"]
+LOCK_TIMEOUT = 600                               # seconds to wait for another orch command
+MAX_TURNS = {"S": 30, "M": 60, "L": 100}         # default turn limit of a run agent, by task size
+VERIFY_TIMEOUT = 600
+DONE_WORDS = ("done", "completed", "complete", "success")
+PLAN_KEYS = {"title", "team", "tasks", "git", "deploy"}
+TASK_KEYS = {"id", "title", "agent", "depends_on", "owns", "description", "acceptance", "weight",
+             "model", "size", "verify"}
+SPEC_KEYS = {"name", "extends", "role", "description", "objective", "responsibilities", "expertise",
+             "tools", "disallowedTools", "model", "permissionMode", "maxTurns", "skills", "memory",
+             "background", "effort", "isolation", "color", "inputs", "outputs", "depends_on", "owns",
+             "must_not_modify", "constraints", "validation", "parent", "group", "discipline"}
 VAGUE = re.compile(r"\b(various|etc|stuff|things|as needed|and more|misc|miscellaneous|"
                    r"help with|general tasks|anything|whatever)\b", re.I)
 
@@ -88,17 +101,31 @@ def now():
 
 
 def read_json(path, default=None):
+    path = Path(path)
     try:
-        return json.loads(Path(path).read_text())
+        return json.loads(path.read_text())
     except FileNotFoundError:
         return default
     except json.JSONDecodeError as e:
-        raise OrchError(f"{path}: invalid JSON ({e})")
+        try:
+            data = json.loads(path.with_name(path.name + ".bak").read_text())
+        except (OSError, ValueError):
+            raise OrchError(f"{path}: invalid JSON ({e})")
+        print(f"warning: {path.name} was damaged; recovered from {path.name}.bak "
+              "(the last change may be missing: check `status`)", file=sys.stderr)
+        return data
 
 
-def write_json(path, data):
+def write_json(path, data, backup=False):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    if backup:
+        try:
+            old = path.read_text()
+            json.loads(old)  # never replace a good copy with a damaged one
+            path.with_name(path.name + ".bak").write_text(old)
+        except (OSError, ValueError):
+            pass
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     os.replace(tmp, path)  # atomic: a crash never leaves half-written state
@@ -122,7 +149,7 @@ def locked(path):
     write_json stops torn files; this stops two commands overwriting each other's changes."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a") as f:  # closing the file releases the lock
-        waiting = False
+        waiting, give_up = False, time.monotonic() + LOCK_TIMEOUT
         while True:
             try:
                 _try_lock(f)
@@ -131,6 +158,9 @@ def locked(path):
                 if not waiting:
                     print("waiting for another orch command to finish...", file=sys.stderr)
                     waiting = True
+                if time.monotonic() > give_up:
+                    raise OrchError(f"another orch command has held {path} for over {LOCK_TIMEOUT:.0f}s; "
+                                    "check for a stuck process, then try again")
                 time.sleep(0.05)
         yield
 
@@ -145,6 +175,33 @@ def config_dir():
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
+def worktree_main(d):
+    """Main checkout of the linked git worktree at d (its .git is a file), else None."""
+    try:
+        m = re.match(r"gitdir:\s*(.+)", (d / ".git").read_text())
+    except OSError:
+        return None
+    if not m:
+        return None
+    gd = Path(m.group(1).strip())
+    gd = (gd if gd.is_absolute() else d / gd).resolve()
+    return gd.parent.parent.parent if gd.parent.name == "worktrees" and gd.parent.parent.name == ".git" \
+        else None
+
+
+def project_rel(project, path):
+    """path relative to the project, treating a linked worktree's files as the project's own."""
+    for d in path.parents:
+        if (d / ".git").exists():
+            if worktree_main(d) == project:
+                return path.relative_to(d).as_posix()
+            break
+    try:
+        return path.relative_to(project).as_posix()
+    except ValueError:
+        return None
+
+
 def find_project(start=None):
     env = os.environ.get("ORCH_PROJECT_DIR") or os.environ.get("CLAUDE_PROJECT_DIR")
     if env:
@@ -156,6 +213,11 @@ def find_project(start=None):
             break
         if (d / ".claude" / "orchestrator" / "runs").is_dir():
             return d
+    for d in [p, *p.parents]:  # no run yet: the git root, where the hooks will look
+        if d == home:
+            break
+        if (d / ".git").exists():
+            return worktree_main(d) or d
     return p
 
 
@@ -212,7 +274,7 @@ class Ctx:
 
     def save_run(self, run):
         run["updated"] = now()
-        write_json(self.run_dir(run["id"]) / "run.json", run)
+        write_json(self.run_dir(run["id"]) / "run.json", run, backup=True)
 
     def log(self, rid, event, **data):
         d = self.run_dir(rid)
@@ -225,7 +287,7 @@ class Ctx:
         return read_json(self.registry_path(scope), {"agents": {}})
 
     def save_registry(self, scope, reg):
-        write_json(self.registry_path(scope), reg)
+        write_json(self.registry_path(scope), reg, backup=True)
 
     def find_registered(self, name):
         for scope in ("project", "user"):
@@ -592,6 +654,10 @@ def glob_prefix(g):
 def globs_overlap(a, b):
     """Conservative: two globs overlap if either matches the other or their
     literal prefixes nest.  ponytail: heuristic, false positives possible."""
+    for x, y in ((a, b), (b, a)):  # a named directory covers everything under it
+        d = x.rstrip("/")
+        if glob_prefix(x) == x and (y == d or glob_prefix(y).startswith(d + "/")):
+            return True
     if fnmatch.fnmatch(a, b) or fnmatch.fnmatch(b, a):
         return True
     pa, pb = glob_prefix(a), glob_prefix(b)
@@ -631,6 +697,34 @@ def extract_plan(text):
     team = plan.get("team") or {}
     plan["team"] = {"agents": team.get("agents", []) if isinstance(team, dict) else team}
     return plan
+
+
+def unknown_keys(plan):
+    """A misspelled key is silently ignored otherwise (`depends` would run tasks in parallel)."""
+    errs = [f"plan: unknown key {k!r}" for k in sorted(set(plan) - PLAN_KEYS)]
+    for t in plan.get("tasks", []):
+        errs += [f"task {t.get('id')}: unknown key {k!r}" for k in sorted(set(t) - TASK_KEYS)]
+    for a in (plan.get("team") or {}).get("agents", []):
+        errs += [f"agent {a.get('name')}: unknown key {k!r}" for k in sorted(set(a) - SPEC_KEYS)]
+    return errs
+
+
+def is_code_agent(spec):
+    return bool((spec or {}).get("discipline"))
+
+
+def verify_rules(tasks, agents):
+    """(errors, warnings): code tasks must say how `task done` can check them."""
+    errs, warns, by = [], [], {a.get("name"): a for a in agents}
+    for t in tasks:
+        v, spec = t.get("verify"), by.get(t.get("agent"))
+        if v is not None and not (isinstance(v, list) and all(isinstance(c, str) and c.strip() for c in v)):
+            errs.append(f"{t.get('id')}: verify must be a list of shell commands")
+        elif not v and is_code_agent(spec):
+            errs.append(f"{t.get('id')}: code task needs `verify` commands (for example [\"pytest -q\"])")
+        elif not v and spec and spec.get("owns"):
+            warns.append(f"{t.get('id')}: no verify commands: done will rest on the agent's report")
+    return errs, warns
 
 
 def norm_title(t):
@@ -907,6 +1001,130 @@ def record_cost(ctx, run, tid, t):
         write_json(path, hist)
 
 
+# ------------------------------------------------------ verification of work
+
+def run_command(cmd, cwd, timeout):
+    """Run one verify command; output goes to a file so a stray child cannot hang us."""
+    with tempfile.TemporaryFile("w+", errors="replace") as log:
+        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if hasattr(os, "killpg"):
+                os.killpg(p.pid, signal.SIGKILL)
+            p.kill()
+            p.wait()
+            code = "timeout"
+        log.seek(0)
+        return {"cmd": cmd, "exit": code, "output": log.read()[-1500:]}
+
+
+def git_state(root):
+    """{head, dirty: {path: signature}} of a checkout, or None outside git."""
+    if not (Path(root) / ".git").exists():
+        return None
+    head = run_git(["rev-parse", "HEAD"], str(root))
+    st = run_git(["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"], str(root))
+    if st.returncode != 0:
+        return None
+    dirty = {}
+    for entry in st.stdout.split("\0"):
+        path = entry[3:]
+        if not path or path.startswith(".claude/"):
+            continue
+        try:
+            info = os.stat(Path(root) / path)
+            dirty[path] = f"{info.st_mtime_ns}:{info.st_size}"
+        except OSError:
+            dirty[path] = "gone"
+    return {"head": head.stdout.strip() if head.returncode == 0 else "", "dirty": dirty}
+
+
+def changed_since(root, before):
+    now_ = git_state(root)
+    if not before or not now_:
+        return []
+    files = {p for p, sig in now_["dirty"].items() if before["dirty"].get(p) != sig}
+    if before["head"] and now_["head"] != before["head"]:
+        r = run_git(["diff", "--name-only", f"{before['head']}..{now_['head']}"], str(root))
+        files |= {x for x in r.stdout.splitlines() if x and not x.startswith(".claude/")}
+    return sorted(files)
+
+
+def task_cwd(ctx, a):
+    if not a.cwd:
+        return ctx.project
+    cwd = Path(a.cwd).resolve()
+    if cwd != ctx.project and worktree_main(cwd) != ctx.project:
+        raise OrchError(f"--cwd must be the project or one of its git worktrees, not {cwd}")
+    return cwd
+
+
+def prepare_done(ctx, a):
+    """Runs before the state lock (checks can be slow): changed files, then verify commands."""
+    a.verification, a.changed = None, []
+    t = ctx.load_run(a.run)["tasks"].get(a.id)
+    if not t or t["status"] != "in_progress":
+        return  # cmd_task reports why
+    cwd = task_cwd(ctx, a)
+    snap = t.get("snapshot")
+    changed = set(changed_since(ctx.project, snap))
+    if cwd != ctx.project and snap:  # a worktree starts clean, so everything dirty there is new
+        changed |= set(changed_since(cwd, {"head": snap["head"], "dirty": {}}))
+    a.changed = sorted(changed)
+    if t.get("verify") and not a.accept_unverified:
+        limit = ctx.cfg.get("verify_timeout", VERIFY_TIMEOUT)
+        results = []
+        for cmd in t["verify"]:
+            results.append(run_command(cmd, str(cwd), limit))
+            if results[-1]["exit"] != 0:
+                break
+        a.verification = {"commands": list(t["verify"]), "results": results, "ts": now(),
+                          "passed": all(r["exit"] == 0 for r in results)}
+
+
+def outside_ownership(run, tid, changed):
+    """Changed files nobody who could have been working at the same time owns (shell edits included)."""
+    t = run["tasks"][tid]
+    if t["agent"] == "orchestrator" or not changed:
+        return []
+    own = {x["name"]: x.get("owns", []) for x in run["team"]["agents"]}
+    globs = []
+    for k, x in run["tasks"].items():
+        if k == tid or x["status"] == "in_progress" or (x.get("finished") or "") >= (t.get("started") or "~"):
+            globs += x.get("owns") or own.get(x["agent"], [])
+    return [f for f in changed if not owned_by(f, globs)]
+
+
+def exhausted_or_dropped(task):
+    return task["status"] == "skipped" or (task["status"] == "failed" and task.get("exhausted"))
+
+
+def deps_met(run, t):
+    """The orchestrator's own wrap-up tasks run on whatever survived: never blocked forever."""
+    deps = [run["tasks"][d] for d in t["depends_on"]]
+    return all(d["status"] == "done" or (t["agent"] == "orchestrator" and exhausted_or_dropped(d))
+               for d in deps)
+
+
+def drop_dependents(run, tid, why):
+    """tid will never be done: move what depends on it to the backlog."""
+    backlog = run.setdefault("backlog", [])
+    backlog.append(f"{tid} {run['tasks'][tid]['title']}: {why}")
+    dead, dropped = [tid], []
+    while dead:
+        cur = dead.pop()
+        for k, t in run["tasks"].items():
+            if cur in t["depends_on"] and t["status"] == "pending" and t["agent"] != "orchestrator":
+                t.update(status="skipped", finished=now())
+                t["history"].append({"ts": now(), "event": "skipped", "note": f"depends on {cur}"})
+                backlog.append(f"{k} {t['title']}: depends on {cur}")
+                dead.append(k)
+                dropped.append(k)
+    return dropped
+
+
 # ----------------------------------------------------------------- run state
 
 def new_run_id(title):
@@ -929,6 +1147,13 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False):
                             "(or pass --force to start another)")
     agents = [resolve_spec(ctx, a) for a in plan["team"]["agents"]]
     analysis = analyze_plan(plan["tasks"], {a["name"]: a.get("owns", []) for a in agents}, ctx.cfg)
+    verrs, vwarns = verify_rules(plan["tasks"], agents)
+    analysis["errors"] += unknown_keys(plan) + verrs
+    analysis["warnings"] += vwarns
+    for spec in agents:
+        if not spec.get("maxTurns"):
+            sizes = [t.get("size") or "M" for t in plan["tasks"] if t.get("agent") == spec.get("name")]
+            spec["maxTurns"] = max([MAX_TURNS.get(x, MAX_TURNS["M"]) for x in sizes] or [MAX_TURNS["M"]])
     if "git" in plan:
         analysis["errors"] += validate_git_cfg(plan["git"])
     if analysis["errors"]:
@@ -944,6 +1169,7 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False):
             "title": t["title"], "agent": t["agent"], "depends_on": t.get("depends_on", []),
             "owns": t.get("owns"), "description": t.get("description", ""),
             "acceptance": t.get("acceptance", []), "model": t.get("model"), "size": t.get("size"),
+            "verify": t.get("verify") or [],
             "status": "pending", "attempts": 0, "history": []} for t in plan["tasks"]},
     }
     if "git" in plan:
@@ -969,10 +1195,10 @@ def task_view(run):
         st = t["status"]
         if st == "pending":
             deps = [tasks[d]["status"] for d in t["depends_on"]]
-            if any(d in ("failed", "skipped") for d in deps):
-                st = "blocked"
-            elif all(d == "done" for d in deps):
+            if deps_met(run, t):
                 st = "ready"
+            elif any(d in ("failed", "skipped") for d in deps):
+                st = "blocked"
         view[tid] = st
     return view
 
@@ -1006,6 +1232,13 @@ def spawn_events(ctx, rid):
     return starts, stops
 
 
+def hook_errors(ctx, last=3):
+    try:
+        return (ctx.orch / "hook_errors.log").read_text().splitlines()[-last:]
+    except OSError:
+        return []
+
+
 def status_text(ctx, run, full=False):
     view = task_view(run)
     total = len(view)
@@ -1032,6 +1265,8 @@ def status_text(ctx, run, full=False):
     for tid in run["order"]:
         t = run["tasks"][tid]
         pr_note = f" PR #{t['pr']['number']} {t['pr']['state']}" if gaton and t.get("pr") else ""
+        if t.get("unverified"):
+            pr_note += " UNVERIFIED"
         out.append(f"| {tid} | {t['title']} | {t['agent']} | {view[tid].upper()}{pr_note} | "
                    f"{t['attempts']} | {', '.join(t['depends_on']) or '-'} |")
     groups = {s: [t for t, v in view.items() if v == s] for s in
@@ -1041,6 +1276,12 @@ def status_text(ctx, run, full=False):
     out.append("In progress:    " + (", ".join(groups["in_progress"]) or "-"))
     out.append("Failed:         " + (", ".join(groups["failed"]) or "-"))
     out.append("Blocked:        " + (", ".join(groups["blocked"]) or "-"))
+    if run.get("backlog"):
+        out += ["", "Backlog (not done):"] + [f"- {x}" for x in run["backlog"]]
+    problems = hook_errors(ctx)
+    if problems:
+        out += ["", "PROBLEMS: hooks failed, so ownership checks may not have run:"] + \
+            [f"- {x}" for x in problems]
     if full:
         out += ["", "## Task reports"]
         for tid in run["order"]:
@@ -1083,9 +1324,47 @@ def record_history(ctx, run, base, tid, result):
         ctx.save_registry("project", reg)
 
 
+def clean_rel(path):
+    """Normalised project-relative path, or None if it points outside the project."""
+    p = posixpath.normpath(str(path).replace("\\", "/"))
+    return None if p in (".", "..") or p.startswith(("../", "/")) else p
+
+
+def glob_re(g):
+    """`**` crosses folders, `*` and `?` stay inside one."""
+    out, i = "", 0
+    while i < len(g):
+        end = g.find("]", i + 2) if g[i] == "[" else -1
+        if g.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif g.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif g[i] in "*?":
+            out, i = out + ("[^/]*" if g[i] == "*" else "[^/]"), i + 1
+        elif end > 0:
+            cls = g[i + 1:end].replace("\\", "\\\\")
+            out, i = out + "[" + ("^" + cls[1:] if cls.startswith("!") else cls) + "]", end + 1
+        else:
+            out, i = out + re.escape(g[i]), i + 1
+    return re.compile(out + r"\Z")
+
+
 def owned_by(path, globs):
-    return any(fnmatch.fnmatch(path, g) or path == g.rstrip("/") or
-               (g.endswith("/") and path.startswith(g)) for g in globs)
+    """Allow rule (strict). A named file or directory owns itself and its contents."""
+    p = clean_rel(path)
+    if p is None:
+        return False
+    for g in globs:
+        d = g.rstrip("/")
+        if p == d or glob_re(g).match(p) or (glob_prefix(d) == d and p.startswith(d + "/")):
+            return True
+    return False
+
+
+def denied_by(path, globs):
+    """Deny rule (broad on purpose: `*.env` blocks nested files too)."""
+    p = clean_rel(path)
+    return p is not None and (owned_by(p, globs) or any(fnmatch.fnmatch(p, g) for g in globs))
 
 
 # ---------------------------------------------------------------- commands
@@ -1157,6 +1436,31 @@ def cmd_env(ctx, a):
     lines.append("limits: " + ", ".join(f"{k}={ctx.cfg.get(k)}" for k in
                                         ("max_agents", "max_parallel", "max_depth", "max_retries")))
     print("\n".join(lines))
+
+
+def doctor_problems(ctx, run=None):
+    """Things that would make a run fail or lose a protection. Empty list = nothing found."""
+    problems = []
+    if sys.version_info < (3, 8):
+        problems.append("python 3.8 or later is required")
+    probe = ctx.orch if ctx.orch.is_dir() else ctx.project
+    if not os.access(probe, os.W_OK):
+        problems.append(f"{probe} is not writable: run state cannot be saved")
+    seen = ctx.user_orch / "hook_seen"
+    if not seen.exists() or time.time() - seen.stat().st_mtime > 86400:
+        problems.append("no hook has run in the last day: ownership checks may be off "
+                        "(enable the plugin, or run install.py skill)")
+    if not (ctx.project / ".git").exists():
+        problems.append("not a git repository: changed-file checks and worktrees are off")
+    if git_cfg(ctx, run).get("enabled") and not shutil.which("gh"):
+        problems.append("repo flow is on but gh is not installed")
+    problems += [f"recorded {x}" for x in hook_errors(ctx)]
+    return problems
+
+
+def cmd_doctor(ctx, a):
+    problems = doctor_problems(ctx)
+    print("\n".join(f"problem: {x}" for x in problems) if problems else "doctor: no problems found")
 
 
 def cmd_init(ctx, a):
@@ -1291,7 +1595,8 @@ def cmd_plan(ctx, a):
         run = ctx.load_run(a.run)
         plan = {"team": run["team"], "tasks": [dict(id=k, **run["tasks"][k]) for k in run["order"]]}
     else:
-        plan = extract_plan(load_input(a.file))
+        load_text = load_input(a.file)
+        plan = extract_plan(load_text)
     agents = [resolve_spec(ctx, s) for s in plan["team"]["agents"]]
     plan["team"]["agents"] = agents
     errs = []
@@ -1302,6 +1607,10 @@ def cmd_plan(ctx, a):
         errs.append(f"team has {len(agents)} agents; max_agents is {ctx.cfg['max_agents']}")
     an = analyze_plan(plan["tasks"], {s["name"]: s.get("owns", []) for s in agents}, ctx.cfg)
     an["errors"] = errs + an["errors"]
+    if a.file and not a.run:
+        verrs, vwarns = verify_rules(plan["tasks"], agents)
+        an["errors"] += unknown_keys(extract_plan(load_text)) + verrs
+        an["warnings"] += vwarns
     an["warnings"] += ownership_overlaps({s["name"]: s.get("owns", []) for s in agents})
     pgit = plan.get("git")
     if pgit is None and a.run:
@@ -1355,6 +1664,8 @@ def cmd_run(ctx, a):
                            poke_names(ctx, run["team"]["agents"], run)))
         for w in warns:
             print(f"warning: {w}")
+        for problem in doctor_problems(ctx, run):
+            print(f"preflight: {problem}")
     elif a.action == "close":
         run = ctx.load_run(a.run)
         removed = []
@@ -1369,7 +1680,12 @@ def cmd_run(ctx, a):
             ctx.save_registry("project", reg)
         run["status"] = a.status
         ctx.save_run(run)
-        (ctx.run_dir(run["id"]) / "report.md").write_text(status_text(ctx, run, True) + "\n")
+        try:
+            text = status_text(ctx, run, True)
+        except Exception as e:  # noqa: BLE001 - a report must always exist
+            text = f"PROJECT: {run.get('title')} (full report failed: {e!r})\n" + "\n".join(
+                f"- {k}: {t.get('status')} {t.get('title')}" for k, t in run.get("tasks", {}).items())
+        (ctx.run_dir(run["id"]) / "report.md").write_text(text + "\n")
         if ctx.active_id() == run["id"]:
             ctx.set_active(None)
         ctx.log(run["id"], "run_close", status=a.status, removed=removed)
@@ -1405,8 +1721,11 @@ def cmd_task(ctx, a):
         for d in a.depends_on:
             if d not in run["tasks"]:
                 raise OrchError(f"unknown dependency {d}")
+        # without --verify, a follow-up is checked by the commands already approved for that agent
+        verify = a.verify or list(dict.fromkeys(
+            c for t in run["tasks"].values() if t["agent"] == a.agent for c in t.get("verify") or []))
         run["tasks"][a.id] = new_task(a.title, a.agent, a.depends_on, a.owns, a.description,
-                                      a.acceptance, git_on(ctx, run), a.model, a.size)
+                                      a.acceptance, git_on(ctx, run), a.model, a.size, verify)
         run["tasks"][a.id]["history"].append({"ts": now(), "event": "added"})
         run["order"].append(a.id)
         ctx.save_run(run)
@@ -1424,7 +1743,7 @@ def cmd_task(ctx, a):
             raise OrchError(f"{a.id} is already in progress (started {t.get('started')}); "
                             "use --force only if that attempt is dead")
         pend = [d for d in t["depends_on"] if run["tasks"][d]["status"] != "done"]
-        if pend and not a.force:
+        if not deps_met(run, t) and not a.force:
             raise OrchError(f"{a.id} waits on unfinished dependencies: {', '.join(pend)}")
         if t["attempts"] >= limit:
             raise OrchError(f"{a.id} reached max attempts ({limit}); escalate to the user")
@@ -1434,6 +1753,9 @@ def cmd_task(ctx, a):
             used, reset, source = usage_now(ctx, a.left)
             if source == "status line":
                 t["pct_start"] = {"used": used, "resets_at": reset, "ts": time.time()}
+        snap = git_state(ctx.project)
+        if snap:
+            t["snapshot"] = snap
         t.update(status="in_progress", started=now())
         t["attempts"] += 1
         t["history"].append({"ts": now(), "event": f"start (attempt {t['attempts']})"})
@@ -1450,6 +1772,12 @@ def cmd_task(ctx, a):
         if t["agent"] != "orchestrator" and model in TASK_MODELS:
             msg += f"\nmodel: {model} (pass it as the Agent call's `model`)"
         if git_on(ctx, run) and t["agent"] != "orchestrator":
+            view = task_view(run)
+            if any(k != a.id and view[k] in ("ready", "in_progress") and x["agent"] != "orchestrator"
+                   for k, x in run["tasks"].items()):
+                msg += ("\nisolation: worktree (other tasks can run at the same time and would switch "
+                        "branches under this one: pass isolation \"worktree\" on the Agent call, then "
+                        "`task done --cwd <worktree>`)")
             cfg = git_cfg(ctx, run)
             if not t.get("branch"):
                 t["branch"] = branch_name(cfg, run, a.id, t["title"])
@@ -1459,14 +1787,45 @@ def cmd_task(ctx, a):
                 msg += "\ncommit with: git " + " ".join(shlex.quote(x) for x in idn["commit_flags"]) + " commit"
     elif a.action == "done":
         warns = []
+        if t["status"] != "in_progress":
+            raise OrchError(f"{a.id} is {t['status']}, not in progress: `task start` it first")
+        if not deps_met(run, t) and not a.accept_unverified:
+            raise OrchError(f"{a.id} has unfinished dependencies")
         if a.report:
-            rep, missing = parse_report(load_input(a.report))
+            rep0, _ = parse_report(load_input(a.report))
+            a.parsed = rep0
+            if str(rep0.get("status", "")).lower() not in DONE_WORDS and not a.accept_unverified:
+                raise OrchError(f"{a.id}: the report says status {rep0.get('status')!r}, not done. "
+                                "Use `task fail`, then `task retry` with feedback")
+        elif not a.accept_unverified:
+            if not a.no_report:
+                raise OrchError("task done needs --report FILE|- (the agent's ORCH_REPORT) or --no-report")
+            if t["agent"] != "orchestrator" and not t.get("verify"):
+                raise OrchError(f"{a.id}: --no-report needs verify commands; nothing else shows the work is done")
+        if t.get("verify") and not a.accept_unverified:
+            v = a.verification
+            if not v or v["commands"] != t["verify"]:
+                raise OrchError(f"{a.id}: its verify commands were not run (the task changed); try again")
+            if not v["passed"]:
+                bad = v["results"][-1]
+                raise OrchError(f"{a.id}: verify failed (exit {bad['exit']}): {bad['cmd']}\n{bad['output']}")
+            t["verification"] = v
+            warns_ok = f" (verified: {len(v['results'])} command(s) passed)"
+        else:
+            warns_ok = ""
+        if a.accept_unverified:
+            t["unverified"] = a.accept_unverified
+        stray = outside_ownership(run, a.id, a.changed)
+        if stray:
+            w = f"changed outside any active task's ownership: {', '.join(stray[:20])}"
+            t.setdefault("ownership_warnings", []).append(w)
+            warns.append(w)
+        if a.report:
+            rep = a.parsed
+            missing = [k for k in REPORT_KEYS if k not in rep]
             t["report"] = rep
             if missing:
                 warns.append(f"report missing fields: {', '.join(missing)}")
-            if str(rep.get("status", "")).lower() not in ("done", "completed", "complete", "success"):
-                warns.append(f"agent reported status {rep.get('status')!r}, not done — "
-                             "verify before accepting")
             globs = t.get("owns") or next((x.get("owns", []) for x in run["team"]["agents"]
                                            if x["name"] == t["agent"]), [])
             files = rep.get("files_changed") or []
@@ -1475,17 +1834,15 @@ def cmd_task(ctx, a):
                            not owned_by(os.path.relpath(f, ctx.project) if os.path.isabs(f) else f, globs)]
                 if outside:
                     w = f"files outside {t['agent']}'s ownership: {', '.join(outside)}"
-                    t["ownership_warnings"] = [w]
+                    t.setdefault("ownership_warnings", []).append(w)
                     warns.append(w)
-        elif not a.no_report:
-            raise OrchError("task done needs --report FILE|- (the agent's ORCH_REPORT) or --no-report")
         if git_on(ctx, run) and t.get("pr") and t["pr"].get("state") != "merged":
             warns.append(f"PR #{t['pr']['number']} is {t['pr']['state']}, not merged")
         record_cost(ctx, run, a.id, t)
         t.update(status="done", finished=now())
         t["history"].append({"ts": now(), "event": "done", "note": a.note or ""})
         record_history(ctx, run, t["agent"], a.id, "done")
-        msg = f"{a.id} done" + "".join(f"\nwarning: {w}" for w in warns)
+        msg = f"{a.id} done" + warns_ok + "".join(f"\nwarning: {w}" for w in warns)
         nxt = [k for k, v in task_view(run).items() if v == "ready"]
         msg += f"\nready now: {', '.join(nxt) or '-'}"
     elif a.action == "fail":
@@ -1495,6 +1852,10 @@ def cmd_task(ctx, a):
         left = limit - t["attempts"]
         msg = f"{a.id} failed ({left} attempt(s) left)" + \
               ("; `task retry` with feedback" if left > 0 else "; retry limit reached — escalate to user")
+        if left <= 0:
+            t["exhausted"] = True
+            dropped = drop_dependents(run, a.id, f"failed: {a.reason or 'retry limit reached'}")
+            msg += f"\nmoved to backlog: {', '.join([a.id, *dropped])}"
     elif a.action == "retry":
         if t["status"] not in ("failed", "in_progress"):
             raise OrchError(f"{a.id} is {t['status']}; only failed/in_progress tasks can be retried")
@@ -1506,7 +1867,8 @@ def cmd_task(ctx, a):
     elif a.action == "skip":
         t.update(status="skipped", finished=now())
         t["history"].append({"ts": now(), "event": "skipped", "note": a.reason or ""})
-        msg = f"{a.id} skipped"
+        dropped = drop_dependents(run, a.id, f"skipped: {a.reason or 'no reason given'}")
+        msg = f"{a.id} skipped" + (f"; also dropped: {', '.join(dropped)}" if dropped else "")
     ctx.save_run(run)
     ctx.log(run["id"], f"task_{a.action}", task=a.id)
     print(msg)
@@ -1603,12 +1965,21 @@ def cmd_hook(ctx_unused, a):
     if os.environ.get("ORCH_HOOK_LOG"):  # troubleshooting: record every hook invocation
         with open(os.environ["ORCH_HOOK_LOG"], "a") as f:
             f.write(json.dumps({"ts": now(), "event": a.event, "payload": payload}) + "\n")
+    ctx = None
     try:
         project =os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
         ctx = Ctx(find_project(project) if project and not os.environ.get("ORCH_PROJECT_DIR") else None)
+        ctx.user_orch.mkdir(parents=True, exist_ok=True)
+        (ctx.user_orch / "hook_seen").touch()  # lets `doctor` tell whether hooks run at all
         globals()[f"hook_{a.event}"](ctx, payload)
     except Exception as e:  # noqa: BLE001 — a hook crash must not block the user
         print(f"agent-orchestrator hook {a.event}: {e}", file=sys.stderr)
+        if ctx and ctx.orch.is_dir():
+            try:
+                with open(ctx.orch / "hook_errors.log", "a") as f:
+                    f.write(f"{now()} hook {a.event}: {e!r}\n")
+            except OSError:
+                pass
 
 
 MULTIPART = re.compile(r"\b(build|implement|develop|create|design|research|report|application|app|"
@@ -1665,9 +2036,21 @@ def hook_session(ctx, p):
         f"`{skill_ref()}` skill (resume section): do not repeat done tasks."))
 
 
+# Commands that lift a safeguard: only the user may approve them.
+OVERRIDES = re.compile(r"orch\.py\b[^\n;|&]*?(--accept-unverified|\btask\s+add\b[^\n;|&]*--verify"
+                       r"|\btask\s+start\b[^\n;|&]*--force)")
+
+
 def hook_pretool(ctx, p):
     tool = p.get("tool_name")
     if tool == "Bash":
+        if OVERRIDES.search((p.get("tool_input") or {}).get("command") or ""):
+            sub_ = bool(p.get("agent_type"))
+            return hook_output("PreToolUse", permissionDecision="deny" if sub_ else "ask",
+                               permissionDecisionReason=(
+                                   "agent-orchestrator: this skips a check or runs a new unapproved command. "
+                                   + ("Subagents may not do that; report it under `issues`." if sub_
+                                      else "Approve only if you mean it.")))
         return bash_guard(ctx, p)
     if tool not in WRITE_TOOLS:
         return
@@ -1700,13 +2083,10 @@ def hook_pretool(ctx, p):
     scratch = p.get("scratchpad_dir")
     if scratch and (path == Path(scratch).resolve() or Path(scratch).resolve() in path.parents):
         return  # the session's own temp space is never project ownership
-    try:
-        rel = path.relative_to(ctx.project).as_posix()
-    except ValueError:
-        rel = None
+    rel = project_rel(ctx.project, path)
     if rel is None:
         reason = f"{path} is outside the project"
-    elif owned_by(rel, spec.get("must_not_modify", [])):
+    elif denied_by(rel, spec.get("must_not_modify", [])):
         reason = f"`{rel}` is in {base}'s must_not_modify list"
     elif not owned_by(rel, spec.get("owns", [])):
         reason = (f"`{rel}` is outside {base}'s ownership "
@@ -1745,6 +2125,15 @@ def fallback_identity(ctx, rid, run, p):
     cache[aid] = found
     write_json(cache_path, cache)
     return found
+
+
+def hook_stopfailure(ctx, p):
+    """A turn died on an API error (usage limit): note what was running so resume can check it."""
+    rid = ctx.active_id()
+    run = read_json(ctx.run_dir(rid) / "run.json") if rid else None
+    if run:
+        ctx.log(rid, "StopFailure", error=p.get("error"),
+                in_progress=[k for k, t in run["tasks"].items() if t["status"] == "in_progress"])
 
 
 def hook_statusline(ctx, p):
@@ -1836,16 +2225,34 @@ CATALOG = {
 
 # --------------------------------------------------------------- seams + config
 
+GH_TRANSIENT = re.compile(r"HTTP 5\d\d|timed? ?out|connection|reset by peer|unexpected EOF|temporar", re.I)
+
+
+def gh_read_only(args):
+    if args[:1] == ["api"]:
+        return not {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args)
+    return args[:1] == ["--version"] or args[:2] in (["pr", "view"], ["pr", "list"], ["repo", "view"],
+                                                    ["auth", "status"])
+
+
 def run_gh(args, input=None):  # noqa: A002
     """The only way v2 talks to GitHub. Tests patch this."""
     env = {**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"}
-    try:
-        r = subprocess.run(["gh", *args], input=input, capture_output=True, text=True,
-                           timeout=60, env=env)
-    except FileNotFoundError:
-        raise OrchError("gh not installed")
-    except subprocess.TimeoutExpired:
-        raise OrchError(f"gh {args[0] if args else ''}: timed out")
+    # reads are safe to repeat; a write that "failed" may have happened, so never repeat it
+    tries = 3 if gh_read_only(args) else 1
+    for attempt in range(1, tries + 1):
+        try:
+            r = subprocess.run(["gh", *args], input=input, capture_output=True, text=True,
+                               timeout=60, env=env)
+        except FileNotFoundError:
+            raise OrchError("gh not installed")
+        except subprocess.TimeoutExpired:
+            if attempt == tries:
+                raise OrchError(f"gh {args[0] if args else ''}: timed out")
+        else:
+            if r.returncode == 0 or attempt == tries or not GH_TRANSIENT.search(r.stderr or ""):
+                break
+        time.sleep(attempt)
     if r.returncode != 0:
         first = (r.stderr or r.stdout or "failed").strip().splitlines()[:1] or ["failed"]
         raise OrchError(f"gh {args[0] if args else ''}: {first[0]}")
@@ -2523,9 +2930,10 @@ def cmd_git_health(ctx, a):
     return 0 if healthy else 3
 
 
-def new_task(title, agent, depends_on, owns, description, acceptance, git, model=None, size=None):
+def new_task(title, agent, depends_on, owns, description, acceptance, git, model=None, size=None,
+             verify=None):
     t = {"title": title, "agent": agent, "depends_on": depends_on, "owns": owns or None,
-         "model": model, "size": size,
+         "model": model, "size": size, "verify": verify or [],
          "description": description or "", "acceptance": acceptance, "status": "pending",
          "attempts": 0, "history": []}
     if git:
@@ -2647,11 +3055,18 @@ def cmd_pr_open(ctx, a):
             old["review"] = "stale"
         pr = old
     else:
-        tmp = tmp_write(body)
-        try:
-            url = run_gh(create(tmp)[1:]).stdout.strip().splitlines()[-1:] or [""]
-        finally:
-            os.unlink(tmp)
+        # a crash or timeout after `gh pr create` leaves a PR we never recorded: adopt it
+        found = json.loads(run_gh(["pr", "list", "-R", repo, "--head", br, "--state", "open",
+                                   "--json", "number,url"]).stdout or "[]")
+        if found:
+            url = [found[0]["url"]]
+            out_["warnings"].append("this branch already had an open PR: recorded it instead of creating one")
+        else:
+            tmp = tmp_write(body)
+            try:
+                url = run_gh(create(tmp)[1:]).stdout.strip().splitlines()[-1:] or [""]
+            finally:
+                os.unlink(tmp)
         pr = {"number": pr_number_from(url[0]), "url": url[0], "state": "open", "escalated": False,
               "head_sha": head, "reviewed_sha": None, "review": "none", "checks": "pending",
               "gate": {"review": False, "checks": False, "ownership": True, "mergeable": True, "ready": False},
@@ -3259,6 +3674,7 @@ def build_parser():
     s = sub.add_parser("env", help="detect environment and report capabilities")
     s.add_argument("--json", action="store_true")
     sub.add_parser("init", help="create .claude/orchestrator and .claude/agents")
+    sub.add_parser("doctor", help="check for anything that would break a run or disable a protection")
 
     s = sub.add_parser("agent", help="agent factory: create|validate|list|remove|prompt|promote")
     s.add_argument("action", choices=["create", "validate", "list", "remove", "prompt", "promote"])
@@ -3302,6 +3718,9 @@ def build_parser():
     s.add_argument("--run")
     s.add_argument("--report", help="ORCH_REPORT text/JSON file, or - for stdin")
     s.add_argument("--no-report", action="store_true")
+    s.add_argument("--accept-unverified", metavar="REASON", help="done without passing checks (asks the user)")
+    s.add_argument("--verify", action="append", default=[], help="add: check command (repeatable, asks the user)")
+    s.add_argument("--cwd", help="done: git worktree the work was done in")
     s.add_argument("--reason")
     s.add_argument("--note")
     s.add_argument("--force", action="store_true")
@@ -3364,13 +3783,13 @@ def build_parser():
     s.add_argument("--yes", action="store_true")
 
     s = sub.add_parser("hook", help="(internal) Claude Code hook entrypoints")
-    s.add_argument("event", choices=["prompt", "session", "pretool", "subagent", "statusline"])
+    s.add_argument("event", choices=["prompt", "session", "pretool", "subagent", "statusline", "stopfailure"])
     return ap
 
 
 # Commands that never write run state. Everything else holds the project lock from load to save.
 # ponytail: one lock per project, held across gh calls; narrow it if parallel PR work gets too slow.
-UNLOCKED = {"env", "plan", "status", "stats", "lessons"}
+UNLOCKED = {"env", "plan", "status", "stats", "lessons", "doctor"}
 
 
 def main(argv=None):
@@ -3383,9 +3802,11 @@ def main(argv=None):
             cmd_hook(None, a)
             return 0
         ctx = Ctx(a.project)
-        handler = {"env": cmd_env, "init": cmd_init, "agent": cmd_agent, "team": cmd_team, "plan": cmd_plan,
+        handler = {"doctor": cmd_doctor, "env": cmd_env, "init": cmd_init, "agent": cmd_agent, "team": cmd_team, "plan": cmd_plan,
                    "run": cmd_run, "task": cmd_task, "status": cmd_status, "stats": cmd_stats,
                    "lessons": cmd_lessons, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd]
+        if a.cmd == "task" and a.action == "done":
+            prepare_done(ctx, a)
         with contextlib.nullcontext() if a.cmd in UNLOCKED else locked(ctx.orch / ".lock"):
             rc = handler(ctx, a)
         return rc or 0

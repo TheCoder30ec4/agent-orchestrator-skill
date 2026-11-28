@@ -23,8 +23,8 @@ TEAM = [
 ]
 TASKS = [
     {"id": "T1", "title": "Contracts", "agent": "architect", "acceptance": ["valid"]},
-    {"id": "T2", "title": "API", "agent": "api", "depends_on": ["T1"], "acceptance": ["tests"]},
-    {"id": "T3", "title": "UI", "agent": "ui", "depends_on": ["T1"], "acceptance": ["build"]},
+    {"id": "T2", "title": "API", "agent": "api", "depends_on": ["T1"], "acceptance": ["tests"], "verify": ["echo ok"]},
+    {"id": "T3", "title": "UI", "agent": "ui", "depends_on": ["T1"], "acceptance": ["build"], "verify": ["echo ok"]},
     {"id": "T4", "title": "Integrate", "agent": "orchestrator", "depends_on": ["T2", "T3"],
      "acceptance": ["e2e"]},
 ]
@@ -522,7 +522,7 @@ class RoutingAndBudgetTests(Base):
         w = json.loads((self.cfg / "orchestrator" / "limits.json").read_text())["five_hour"]
         orch.write_json(self.cfg / "orchestrator" / "limits.json",
                         {"ts": time.time() + 1, "five_hour": dict(w, used_percentage=14)})
-        self.cli("task", "done", "T1", "--no-report")
+        self.cli("task", "done", "T1", "--report", "-", stdin=json.dumps(REPORT))
         hist = json.loads((self.cfg / "orchestrator" / "cost_history.json").read_text())
         self.assertEqual(hist, {"haiku:M": [4.0]})
 
@@ -538,7 +538,7 @@ class RoutingAndBudgetTests(Base):
     def test_skills_list_and_discipline_in_agent_file(self):
         team = [dict(TEAM[1], depends_on=[], skills=["ponytail:ponytail", "hallmark"]),
                 {"name": "judge", "extends": "judge"}]
-        tasks = [{"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"]}]
+        tasks = [{"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"], "verify": ["echo ok"]}]
         self.init_run(team=team, tasks=tasks)
         agents = self.proj / ".claude" / "agents"
         api = (agents / "orch-demo-api.md").read_text()
@@ -561,7 +561,7 @@ V2_TEAM = [
     {"name": "guardian", "extends": "main-guardian", "owns": ["backend/**"]},
 ]
 V2_TASKS = [
-    {"id": "T1", "title": "Task CRUD API", "agent": "api", "acceptance": ["tests pass"]},
+    {"id": "T1", "title": "Task CRUD API", "agent": "api", "acceptance": ["tests pass"], "verify": ["echo ok"]},
     {"id": "T2", "title": "Review", "agent": "rev", "depends_on": ["T1"]},
     {"id": "T3", "title": "Integrate", "agent": "orchestrator", "depends_on": ["T2"]},
 ]
@@ -670,7 +670,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.4.1")
+        self.assertEqual(orch.VERSION, "2.5.0")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()
@@ -1303,7 +1303,7 @@ GH_FLAGS = {
     ("pr", "create"): {"-R", "--base", "--head", "--title", "--body-file", "--draft"},
     ("pr", "review"): {"-R", "--comment", "--approve", "--request-changes", "--body-file"},
     ("pr", "view"): {"-R", "--json"},
-    ("pr", "list"): {"-R", "--state", "--json", "--limit"},
+    ("pr", "list"): {"-R", "--head", "--state", "--json", "--limit"},  # --head: checked with gh pr list --help
     ("pr", "merge"): {"-R", "--squash", "--merge", "--rebase", "--delete-branch", "--match-head-commit", "--body"},
     ("run", "list"): {"-R", "--branch", "--limit", "--json"},
     ("secret", "list"): {"-R", "--env", "--json"},

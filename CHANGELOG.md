@@ -5,6 +5,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-11-29
+
+### Added
+- `verify` commands on tasks. `task done` runs them and refuses unless all pass. Required for code tasks.
+- `doctor` command, also run at `run init`: reports anything that would break a run or turn a protection off.
+- `task done --accept-unverified "reason"` (asks you), `task done --cwd <worktree>`, `task add --verify`.
+- A backlog: tasks that can no longer be done, with their dependents, are listed in `status` and the report.
+- `StopFailure` hook records what was running when a usage limit stopped a turn.
+
+### Changed
+- **Stricter:** plans with unknown keys are rejected; `task done` needs a started task, finished dependencies and a report that says done; `*` in `owns` no longer crosses folders (use `**`).
+- Run agents get a turn limit from their largest task size (S 30, M 60, L 100) unless the spec sets `maxTurns`.
+
+### Fixed
+- Parallel tasks could both own a directory (`backend` and `backend/**`); `..` paths could pass the ownership audit.
+- Ownership denied every edit made inside a git worktree; a run started from a subfolder kept state where hooks did not look.
+- A PR created but not recorded left `pr open` stuck; one damaged `run.json` stopped every command; hook errors were invisible; the state lock could be waited on forever; a failed task left later tasks blocked forever.
+- Read-only GitHub calls are retried on transient errors.
+
 ## [2.4.1] - 2026-11-28
 
 ### Fixed
@@ -130,7 +149,8 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.1...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...v2.4.0
 [1.0.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/releases/tag/v1.0.0

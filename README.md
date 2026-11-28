@@ -38,6 +38,15 @@ python3 install.py statusline   # records your 5-hour usage so plans can use it
 
 The status line is a terminal feature, and has not been verified in the VS Code panel. Without a reading, give the percentage left from `/usage`. Costs are estimates, not enforced limits.
 
+## What stops a run going wrong
+
+- **No false "done".** `task done` runs each task's `verify` commands and refuses if one fails, if the task was never started, or if the report does not say done.
+- **Nothing silently lost.** Concurrent commands queue; a damaged state file recovers from the last good copy; a PR that was created but not recorded is picked up again.
+- **Nothing silently off.** `orch.py doctor` (also run at `run init`) and `status` report hooks that failed or never ran.
+- **Never blocked forever.** A task that runs out of retries moves to the backlog with everything that depends on it, and the wrap-up task still runs.
+
+These are guards, not guarantees: a weak `verify` command still passes weak work, and hooks stop accidents, not a determined agent.
+
 ## 1. What it does
 
 | You get | How |
