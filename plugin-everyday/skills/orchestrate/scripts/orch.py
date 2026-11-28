@@ -12,6 +12,7 @@ import argparse
 import contextlib
 import datetime
 import fnmatch
+import html
 import json
 import math
 import os
@@ -26,10 +27,11 @@ import sys
 import tempfile
 import time
 import uuid
+import webbrowser
 import zlib
 from pathlib import Path
 
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
@@ -957,8 +959,11 @@ def refresh_usage(ctx):
         old = read_json(path, {}) or {}
     except OrchError:
         old = {}
-    if time.time() - old.get("ts", 0) < time_cfg(ctx)["usage_cache_seconds"]:
-        return
+    cache, tried = time_cfg(ctx)["usage_cache_seconds"], ctx.user_orch / "usage_checked"
+    if time.time() - old.get("ts", 0) < cache or (tried.exists() and time.time() - tried.stat().st_mtime < cache):
+        return  # failures are cached too, or every command would wait for them
+    ctx.user_orch.mkdir(parents=True, exist_ok=True)
+    tried.touch()
     data = parse_usage(run_usage())
     if data:
         write_json(path, {"ts": time.time(), "source": "/usage", **data})
@@ -1324,6 +1329,344 @@ def drop_dependents(run, tid, why):
                 dead.append(k)
                 dropped.append(k)
     return dropped
+
+
+# ------------------------------------------------------------- token counting
+# ponytail: reads Claude Code's transcript files, whose layout is not a promised interface.
+# If it changes, the numbers show as unavailable; nothing else depends on them.
+
+TOKEN_KEYS = {"input": "input_tokens", "output": "output_tokens",
+              "cache_write": "cache_creation_input_tokens", "cache_read": "cache_read_input_tokens"}
+
+
+def note_transcript(ctx, rid, path):
+    if not path:
+        return
+    store = ctx.run_dir(rid) / "transcripts.json"
+    known = read_json(store, []) or []
+    if path not in known:
+        write_json(store, known + [path])
+
+
+def read_new_usage(path, state, since, budget=20_000_000):
+    """Add usage from lines not read yet. A message repeats while streaming: count its last copy."""
+    with open(path, "rb") as f:
+        f.seek(state.get("offset", 0))
+        chunk = f.read(budget)
+    end = chunk.rfind(b"\n") + 1  # never consume a half-written line
+    state["offset"] = state.get("offset", 0) + end
+    totals = state.setdefault("totals", {k: 0 for k in TOKEN_KEYS})
+    for line in chunk[:end].splitlines():
+        try:
+            o = json.loads(line)
+            usage, mid = o["message"]["usage"], o["message"].get("id")
+            if str(o.get("timestamp", ""))[:19] < since:
+                continue
+            counts = {k: int(usage.get(v) or 0) for k, v in TOKEN_KEYS.items()}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        previous = state.get("last") if mid and state.get("last_id") == mid else {}
+        for k in TOKEN_KEYS:
+            totals[k] += counts[k] - (previous or {}).get(k, 0)
+        state.update(last_id=mid, last=counts)
+
+
+def run_events(ctx, rid, tail=None):
+    p = ctx.run_dir(rid) / "events.jsonl"
+    try:
+        lines = p.read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+    events = []
+    for line in lines[-tail:] if tail else lines:
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            pass
+    return events
+
+
+def named_in(transcript, run):
+    """The team member whose generated name appears in an agent's first message, else None."""
+    try:
+        with open(transcript, errors="replace") as f:
+            first = f.readline()
+    except OSError:
+        return None
+    return next((b for b, n in sorted(run.get("names", {}).items(), key=lambda kv: -len(kv[1])) if n in first),
+                None)
+
+
+def count_tokens(ctx, run, max_age=10):
+    """Tokens used since the run started, per agent and per task."""
+    rid = run["id"]
+    cache_path = ctx.run_dir(rid) / "tokens.json"
+    cache = read_json(cache_path, {}) or {}
+    if time.time() - cache.get("ts", 0) >= max_age:
+        start = (run.get("clock") or {}).get("start")
+        since = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(start)) if start else ""
+        files = cache.setdefault("files", {})
+        for main in read_json(ctx.run_dir(rid) / "transcripts.json", []) or []:
+            subdir = Path(main[:-6] if main.endswith(".jsonl") else main) / "subagents"
+            for path in [Path(main), *sorted(subdir.glob("agent-*.jsonl"))]:
+                try:
+                    read_new_usage(path, files.setdefault(str(path), {}), since)
+                except OSError:
+                    continue
+        cache["ts"] = time.time()
+        write_json(cache_path, cache)
+    names = {v: k for k, v in run.get("names", {}).items()}
+    starts = {e["agent_id"]: e for e in run_events(ctx, rid)
+              if e.get("event") == "SubagentStart" and e.get("agent_id")}
+    by_agent, by_task = {}, {}
+    for path, state in cache.get("files", {}).items():
+        totals = state.get("totals") or {}
+        total = sum(totals.values())
+        if not total:
+            continue
+        name, aid = "manager", None
+        if Path(path).parent.name == "subagents":
+            aid = Path(path).stem[len("agent-"):]
+            kind = (starts.get(aid) or {}).get("agent_type")
+            if kind not in names and "role" not in state:
+                state["role"] = named_in(path, run)  # a general-purpose fallback running our definition
+                write_json(cache_path, cache)
+            name = names.get(kind) or state.get("role") or kind or "other agents"
+        row = by_agent.setdefault(name, {**{k: 0 for k in TOKEN_KEYS}, "total": 0})
+        for k in TOKEN_KEYS:
+            row[k] += totals.get(k, 0)
+        row["total"] += total
+        when = (starts.get(aid) or {}).get("ts", "")
+        for tid, t in run["tasks"].items():
+            if aid and t["agent"] == name and t.get("started") and t["started"] <= when <= (t.get("finished") or "~"):
+                by_task[tid] = by_task.get(tid, 0) + total
+                break
+    return {"by_agent": by_agent, "by_task": by_task,
+            "total": {k: sum(r[k] for r in by_agent.values()) for k in [*TOKEN_KEYS, "total"]},
+            "available": bool(by_agent)}
+
+
+def short(n):
+    return f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e3 else str(n)
+
+
+# ------------------------------------------------------------------ dashboard
+
+DASH_CSS = """
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1b1f24;--dim:#5b6470;--line:#e3e6ea;--accent:#2563eb;
+--ok:#15803d;--bad:#b91c1c;--warn:#a16207}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#181d23;--ink:#e8ebef;--dim:#9aa4b1;
+--line:#2a313a;--accent:#60a5fa;--ok:#4ade80;--bad:#f87171;--warn:#facc15}}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--ink);
+font:14px/1.45 system-ui,-apple-system,sans-serif}main{max-width:1100px;margin:auto}
+h1{font-size:20px;margin:0}h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);
+margin:0 0 8px}header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
+.grid{display:grid;gap:12px;margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.card,section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+section{margin-top:12px}.big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+.dim{color:var(--dim)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.run{color:var(--accent)}
+.bar{height:7px;border-radius:4px;background:var(--line);overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--accent)}.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{font-size:12px;color:var(--dim);font-weight:500}td.t{white-space:normal;min-width:180px}ul{margin:0;padding-left:18px}
+"""
+STATE = {"done": ("✓", "done", "ok"), "in_progress": ("▶", "running", "run"), "failed": ("✗", "failed", "bad"),
+         "pending": ("○", "waiting", "dim"), "ready": ("○", "ready", "dim"), "blocked": ("‖", "blocked", "warn"),
+         "skipped": ("–", "skipped", "dim"), "cut": ("✂", "cut", "warn")}
+
+
+def e(value):
+    return html.escape(str(value), quote=True)
+
+
+def bar(fraction):
+    pct = max(0, min(100, 100 * fraction))
+    return f'<div class="bar"><i style="width:{pct:.0f}%"></i></div>'
+
+
+def card(title, big, *rest):
+    return f'<div class="card"><h2>{e(title)}</h2><div class="big">{big}</div>{"".join(rest)}</div>'
+
+
+def render_dashboard(ctx, run):
+    """The whole page as plain HTML. Everything that came from a plan or an agent goes through e()."""
+    tasks, view, clock_ = run["tasks"], task_view(run), run.get("clock") or {}
+    agents = run["team"]["agents"]
+    pokes = poke_names(ctx, agents, run)
+    tokens = count_tokens(ctx, run)
+    used, reset, why = usage_now(ctx, refresh=False)
+    week = ((read_json(ctx.user_orch / "limits.json", {}) or {}).get("seven_day") or {}).get("used_percentage")
+    events = run_events(ctx, run["id"], tail=400)
+    last = {x.get("agent"): x for x in events if x.get("event") == "tool"}
+    t0 = time.time()
+    done = sum(t["status"] == "done" for t in tasks.values())
+    running = [k for k in run["order"] if tasks[k]["status"] == "in_progress"]
+    cut = [k for k in run["order"] if tasks[k].get("cut")]
+    late = [k for k in running if tasks[k].get("due_ts") and t0 > tasks[k]["due_ts"]]
+    deadline = clock_.get("deadline")
+
+    if deadline and t0 > deadline:
+        health = ("bad", "✗ past the deadline")
+    elif late:
+        health = ("warn", f"! over time: {', '.join(late)}")
+    elif cut:
+        health = ("warn", f"! cut: {', '.join(cut)}")
+    else:
+        health = ("ok", "✓ on track")
+    cards = [
+        card("Session limit", f"{used:.0f}% used" if used is not None else "unavailable",
+             bar((used or 0) / 100),
+             f'<div class="dim">{e(f"week {week:.0f}%" if week is not None else why)}</div>'),
+        card("Deadline", e(clock_time(deadline)) if deadline else "none",
+             f'<div class="dim" data-deadline="{int(deadline)}"></div>' if deadline else "",
+             f'<div class="{health[0]}">{e(health[1])}</div>'),
+        card("Progress", f"{done} of {len(tasks)} done", bar(done / max(1, len(tasks))),
+             f'<div class="dim">{len(running)} running · {len(cut)} cut · {len(run.get("backlog", []))} backlog · '
+             f'added {sum(bool(t.get("added")) for t in tasks.values())}/{clock_.get("max_added", "-")}</div>'),
+        card("Tokens this run", e(short(tokens["total"]["total"])) if tokens["available"] else "unavailable",
+             f'<div class="dim">{e(short(tokens["total"]["output"]))} output · '
+             f'{e(short(tokens["total"]["cache_read"]))} cache read</div>' if tokens["available"]
+             else '<div class="dim">no transcript seen yet</div>'),
+    ]
+
+    problems = [f"hook or dashboard error: {x}" for x in hook_errors(ctx)]
+    problems += [f"{k}: UNVERIFIED ({tasks[k]['unverified']})" for k in run["order"] if tasks[k].get("unverified")]
+    problems += [f"{k}: {w}" for k in run["order"] for w in tasks[k].get("ownership_warnings", [])]
+    problems += [f"{k}: failed" for k in run["order"] if tasks[k]["status"] == "failed"]
+
+    def who(t):
+        poke = pokes.get(t["agent"])
+        return f"{poke} · {t['agent']}" if poke else t["agent"]
+
+    def spent(t):
+        minutes = None
+        if t["status"] == "in_progress" and t.get("due_ts"):
+            minutes = (t0 - (t["due_ts"] - task_minutes(ctx, t) * 60)) / 60
+        elif t.get("started") and t.get("finished"):
+            fmt = "%Y-%m-%dT%H:%M:%S%z"
+            minutes = (datetime.datetime.strptime(t["finished"], fmt)
+                       - datetime.datetime.strptime(t["started"], fmt)).total_seconds() / 60
+        return minutes
+
+    wave_of = {k: i for i, wave in enumerate(run.get("waves", []), 1) for k in wave}
+    rows, now_rows = [], []
+    for k in run["order"]:
+        t = tasks[k]
+        icon, word, tone = STATE["cut" if t.get("cut") else view[k]]
+        minutes, box = spent(t), task_minutes(ctx, t)
+        used_time = "–" if minutes is None else f"{minutes:.0f}"
+        timing = f"{used_time}/{box:.0f}m" if t.get("due_ts") or minutes is None else f"{used_time}m"
+        waits = ", ".join(d for d in t["depends_on"] if tasks[d]["status"] != "done")
+        pr = f"#{t['pr']['number']} {t['pr']['state']}" if t.get("pr") else ""
+        cells = [wave_of.get(k, "+"), None, f"{k} {t['title']}", who(t), task_model(t, agents) or "-",
+                 timing,
+                 short(tokens["by_task"][k]) if k in tokens["by_task"] else "–",
+                 clock_time(t["due_ts"]) if t.get("due_ts") else "–",
+                 t.get("cut") or (f"waits on {waits}" if waits and view[k] in ("pending", "blocked") else ""), pr]
+        rows.append("<tr>" + "".join(
+            f'<td class="{tone}">{icon} {word}</td>' if i == 1 else
+            f'<td class="t">{e(c)}</td>' if i == 2 else f"<td>{e(c)}</td>" for i, c in enumerate(cells)) + "</tr>")
+        if t["status"] == "in_progress":
+            action = last.get(run["names"].get(t["agent"]))
+            note = f"{action['what']} at {action['ts'][11:19]}" if action else "no activity recorded yet"
+            now_rows.append(
+                f'<p><b>{e(k)} {e(t["title"])}</b> <span class="dim">{e(who(t))} · '
+                f'{e(task_model(t, agents) or "-")}</span></p>'
+                + (bar((minutes or 0) / box) if t.get("due_ts") else "")
+                + '<div class="dim">'
+                + (f"{(minutes or 0):.0f} of {box:.0f} min" if t.get("due_ts") else "no time limit recorded")
+                + f' · {e(note)}</div>')
+
+    most = max([r["total"] for r in tokens["by_agent"].values()] or [1])
+    token_rows = "".join(
+        f"<tr><td>{e(n)}</td><td style='width:60%'>{bar(r['total'] / most)}</td><td>{e(short(r['total']))}</td>"
+        f"<td class='dim'>{e(short(r['output']))} out</td></tr>"
+        for n, r in sorted(tokens["by_agent"].items(), key=lambda kv: -kv[1]["total"]))
+
+    def describe(x):
+        extra = x.get("task") or x.get("agent_type") or x.get("agent") or ""
+        return f"{x.get('ts', '')[11:19]}  {x.get('event', '').replace('_', ' ')} {extra} {x.get('what', '')}"
+
+    def listing(items, empty):
+        return "<ul>" + "".join(f"<li>{e(x)}</li>" for x in items) + "</ul>" if items \
+            else f'<div class="dim">{e(empty)}</div>'
+
+    status = run["status"].upper()
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="3"><title>{e(run['title'])}</title><style>{DASH_CSS}</style></head><body><main>
+<header><h1>{e(run['title'])} <span class="dim">run {e(run['id'])}</span></h1>
+<div><b>{e(status)}</b> <span class="dim">updated {e(time.strftime('%H:%M:%S'))}</span></div></header>
+<div class="grid">{''.join(cards)}</div>
+<section><h2>Problems</h2>{listing(problems[-12:], 'none')}</section>
+<section><h2>Running now</h2>{''.join(now_rows) or '<div class="dim">nothing is running</div>'}</section>
+<section><h2>Plan</h2><div class="scroll"><table><thead><tr><th>Wave</th><th>Status</th><th>Task</th>
+<th>Agent</th><th>Model</th><th>Time</th><th>Tokens</th><th>Due</th><th>Note</th><th>PR</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table></div></section>
+<section><h2>Tokens by agent</h2>{f'<table>{token_rows}</table>' if token_rows
+    else '<div class="dim">unavailable</div>'}</section>
+<div class="grid"><section><h2>Backlog and cut</h2>{listing(run.get('backlog', []), 'empty')}</section>
+<section><h2>Activity</h2>{listing([describe(x) for x in reversed(events[-12:])], 'nothing yet')}</section></div>
+</main><script>
+for (const el of document.querySelectorAll("[data-deadline]")) {{
+  const tick = () => {{ const m = Math.round((el.dataset.deadline - Date.now() / 1000) / 60);
+    el.textContent = m > 0 ? Math.floor(m / 60) + "h " + (m % 60) + "m left" : "passed"; }};
+  tick(); setInterval(tick, 1000);
+}}
+</script></body></html>
+"""
+
+
+def write_dashboard(ctx, rid=None, min_age=0):
+    """Rewrite the page. A failure is recorded and never breaks the command or hook that asked."""
+    path = ctx.orch / "dashboard.html"
+    try:
+        rid = rid or ctx.active_id()
+        if not rid or not ctx.cfg.get("dashboard", True):
+            return None
+        if min_age and path.exists() and time.time() - path.stat().st_mtime < min_age:
+            return path
+        run = read_json(ctx.run_dir(rid) / "run.json")
+        if not run:
+            return None
+        page = render_dashboard(ctx, run)
+        tmp = path.with_name(f".dashboard.{os.getpid()}.tmp")
+        tmp.write_text(page, encoding="utf-8")
+        os.replace(tmp, path)
+        return path
+    except Exception as err:  # noqa: BLE001
+        if ctx.orch.is_dir():
+            with open(ctx.orch / "hook_errors.log", "a") as f:
+                f.write(f"{now()} dashboard: {err!r}\n")
+        return None
+
+
+def cmd_dashboard(ctx, a):
+    refresh_usage(ctx)
+    path = write_dashboard(ctx, a.run)
+    if not path:
+        raise OrchError("no dashboard: no active run, it is turned off, or it failed (see `status`)")
+    print(path)
+    if a.open:
+        webbrowser.open(path.as_uri())
+
+
+def cmd_usage(ctx, a):
+    used, reset, why = usage_now(ctx)
+    print(f"session: {used:.0f}% used, resets {clock_time(reset)}" if used is not None else f"session: unavailable ({why})")
+    week = ((read_json(ctx.user_orch / "limits.json", {}) or {}).get("seven_day") or {}).get("used_percentage")
+    if week is not None:
+        print(f"week: {week:.0f}% used")
+    rid = a.run or ctx.active_id()
+    if not rid:
+        return
+    tokens = count_tokens(ctx, ctx.load_run(rid), max_age=0)
+    if not tokens["available"]:
+        return print("tokens: unavailable (no transcript seen yet)")
+    print(f"tokens this run ({short(tokens['total']['total'])}):")
+    for name, r in sorted(tokens["by_agent"].items(), key=lambda kv: -kv[1]["total"]):
+        print(f"  {name:<20}{short(r['total']):>8}  ({short(r['output'])} output)")
 
 
 # ----------------------------------------------------------------- run state
@@ -1871,6 +2214,8 @@ def cmd_run(ctx, a):
         print(clock_status(ctx, run))
         for w in warns:
             print(f"warning: {w}")
+        if ctx.cfg.get("dashboard", True):
+            print(f"dashboard: {ctx.orch / 'dashboard.html'} (open it once: `dashboard --open`)")
         for problem in doctor_problems(ctx, run):
             print(f"preflight: {problem}")
     elif a.action == "close":
@@ -2324,8 +2669,30 @@ def time_up(ctx, p):
             "(status partial), listing what is done and what is left.")
 
 
+def record_activity(ctx, p):
+    """What a run agent just did, for the dashboard. Only program names and file paths, never
+    arguments: command lines can hold secrets."""
+    rid, agent, tool = ctx.active_id(), p.get("agent_type"), p.get("tool_name")
+    if not rid or not ctx.run_dir(rid).exists():
+        return
+    note_transcript(ctx, rid, p.get("transcript_path"))
+    if not agent:
+        return
+    ti = p.get("tool_input") or {}
+    if tool == "Bash":
+        words = (ti.get("command") or "").split()
+        what = "ran " + (words[0].rsplit("/", 1)[-1][:40] if words and "=" not in words[0] else "a command")
+    else:
+        target = ti.get("file_path") or ti.get("notebook_path") or ""
+        what = f"edited {project_rel(ctx.project, Path(target).resolve()) or Path(target).name}"
+    ctx.log(rid, "tool", agent=agent, what=what)
+    write_dashboard(ctx, rid, min_age=2)
+
+
 def hook_pretool(ctx, p):
     tool = p.get("tool_name")
+    if tool == "Bash" or tool in WRITE_TOOLS:
+        record_activity(ctx, p)
     if tool == "Bash" or tool in WRITE_TOOLS:
         reason = time_up(ctx, p)
         if reason:
@@ -2442,8 +2809,10 @@ def hook_subagent(ctx, p):
     rid = ctx.active_id()
     if not rid or not ctx.run_dir(rid).exists():
         return
+    note_transcript(ctx, rid, p.get("transcript_path"))
     ctx.log(rid, p.get("hook_event_name", "Subagent"), agent_id=p.get("agent_id"),
             agent_type=p.get("agent_type"), session=p.get("session_id"))
+    write_dashboard(ctx, rid)
 
 
 # ============================================================ v2: git / PR / deploy
@@ -4043,6 +4412,13 @@ def build_parser():
     s.add_argument("text", nargs="*")
     s.add_argument("--run")
 
+    s = sub.add_parser("dashboard", help="write the live HTML page for the active run")
+    s.add_argument("--open", action="store_true", help="open it in the browser")
+    s.add_argument("--run")
+
+    s = sub.add_parser("usage", help="session limit and tokens used by this run")
+    s.add_argument("--run")
+
     s = sub.add_parser("lessons", help="record/list reusable execution lessons")
     s.add_argument("action", choices=["add", "list"])
     s.add_argument("text", nargs="*")
@@ -4090,7 +4466,7 @@ def build_parser():
 
 # Commands that never write run state. Everything else holds the project lock from load to save.
 # ponytail: one lock per project, held across gh calls; narrow it if parallel PR work gets too slow.
-UNLOCKED = {"env", "plan", "status", "stats", "lessons", "doctor"}
+UNLOCKED = {"env", "plan", "status", "stats", "lessons", "doctor", "dashboard", "usage"}
 
 
 def main(argv=None):
@@ -4105,11 +4481,19 @@ def main(argv=None):
         ctx = Ctx(a.project)
         handler = {"doctor": cmd_doctor, "env": cmd_env, "init": cmd_init, "agent": cmd_agent, "team": cmd_team, "plan": cmd_plan,
                    "run": cmd_run, "task": cmd_task, "status": cmd_status, "stats": cmd_stats,
-                   "lessons": cmd_lessons, "backlog": cmd_backlog, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd]
+                   "lessons": cmd_lessons, "backlog": cmd_backlog,
+                   "dashboard": cmd_dashboard, "usage": cmd_usage, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd]
         if a.cmd == "task" and a.action == "done":
             prepare_done(ctx, a)
         with contextlib.nullcontext() if a.cmd in UNLOCKED else locked(ctx.orch / ".lock"):
-            rc = handler(ctx, a)
+            before = None if a.cmd in UNLOCKED else (getattr(a, "run", None) or ctx.active_id())
+            try:
+                rc = handler(ctx, a)
+            finally:  # also after a refusal: a cut or failed check changes what the page shows
+                if a.cmd not in UNLOCKED:
+                    if ctx.cfg.get("dashboard", True) and (ctx.active_id() or before):
+                        refresh_usage(ctx)
+                    write_dashboard(ctx, ctx.active_id() or before)
         return rc or 0
     except OrchError as e:
         print(f"error: {e}", file=sys.stderr)

@@ -34,6 +34,17 @@ Full details, manual commands and auto-update are in §6. Sections below use the
 
 Costs and times are estimates. Hooks stop subagents, not the main session, which is instead refused new work.
 
+## Live dashboard
+
+Each run writes `.claude/orchestrator/dashboard.html`: session limit, deadline, progress, tokens, what is running, the plan, backlog and problems. Open it once and it refreshes itself.
+
+```bash
+python3 plugin/skills/orchestrate/scripts/orch.py dashboard --open
+python3 plugin/skills/orchestrate/scripts/orch.py usage
+```
+
+It only displays: approvals and questions stay in Claude Code. Token counts come from Claude Code's transcript files and show as unavailable if that format changes.
+
 ## What stops a run going wrong
 
 - **No false "done".** `task done` runs each task's `verify` commands and refuses if one fails, if the task was never started, or if the report does not say done.

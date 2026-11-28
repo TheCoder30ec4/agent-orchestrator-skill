@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-11-29
+
+### Added
+- Live HTML dashboard per run (`dashboard [--open]`): session limit, deadline, progress, tokens, running tasks, plan, tokens by agent, backlog, activity and problems.
+- `usage`: session limit and tokens used by the run, per agent.
+
+### Changed
+- The skill reports one line per wave in chat instead of status tables.
+
 ## [2.6.0] - 2026-11-29
 
 ### Added
@@ -163,7 +172,8 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.6.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...v2.4.1

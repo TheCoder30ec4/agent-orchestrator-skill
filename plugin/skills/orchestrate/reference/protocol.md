@@ -164,6 +164,8 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 |---|---|
 | `env [--json]` | environment and capability report with fallbacks |
 | `doctor` | anything that would break a run or disable a protection |
+| `dashboard [--open]` | write the live page `.claude/orchestrator/dashboard.html` (updated by commands and hooks; `"dashboard": false` turns it off) |
+| `usage` | session limit and tokens used by this run, per agent |
 | `init` | create `.claude/orchestrator/` and `.claude/agents/` |
 | `plan --check FILE [--mermaid] [--json] [--left PCT]` | validate a plan; tree, waves, critical path, session split |
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |

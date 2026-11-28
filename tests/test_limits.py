@@ -77,6 +77,15 @@ class Usage(Lim):
         self.assertIsNone(clock["left"])
 
 
+    def test_a_failing_read_is_not_retried_on_every_command(self):
+        os.environ.pop("ORCH_NO_USAGE")
+        with mock.patch.object(orch, "run_usage", return_value=None) as run:
+            orch.refresh_usage(orch.Ctx())
+            orch.refresh_usage(orch.Ctx())
+        os.environ["ORCH_NO_USAGE"] = "1"
+        self.assertEqual(run.call_count, 1)
+
+
 class CutAndFinish(Lim):
     def test_could_goes_before_should_and_dependencies_inherit(self):
         tasks = [task("A", "could"), task("B", "must", ["A"]), task("C", "should"), task("D", "could")]

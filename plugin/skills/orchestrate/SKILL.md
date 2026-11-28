@@ -168,7 +168,7 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
 
 ## Phase 5: Execute
 0. Fix or tell the user about anything `run init` prints as `preflight:` (`ORCH doctor` repeats the check).
-1. `ORCH run init --from-plan <plan file>`. This validates the plan, writes the native agent files into `.claude/agents/`, registers them, creates persistent state and prints each agent's `subagent_type`.
+1. `ORCH run init --from-plan <plan file>`. This validates the plan, writes the native agent files into `.claude/agents/`, registers them, creates persistent state and prints each agent's `subagent_type`. Then run `ORCH dashboard --open` and give the user the file path: it is their live view (`ORCH usage` prints the same numbers).
 2. For each wave, in order, until every task is done:
    - Run `ORCH task start <id>` for every task in the wave. It refuses tasks that are already done, blocked, or over the retry limit. (v2: it also records the task's branch.)
    - **Launch all of the wave's agents in a single message** (several Agent tool calls) so they run in parallel. Use `subagent_type: "<orch-run-name>"` and pass the `model` that `task start` printed (retries escalate it). Start each Agent call's `description` with the `agent label` it printed (for example `Machamp: build the API`) so the user can see who is working. Each prompt follows the delegation template in protocol.md: task id, context, contract paths, exact acceptance criteria, ownership reminder, and "end with ORCH_REPORT".
@@ -193,7 +193,7 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
    - You may spawn teammates (Agent call with a `name`) and coordinate through SendMessage and the shared task list.
    - Still mirror state into `ORCH task` so the run can be reported and resumed.
    - Otherwise, use subagents as described above.
-7. Show progress after each wave with `ORCH status`.
+7. The user watches the dashboard: after each wave write **one line** in chat (done, next, anything cut or failed). Do not paste status tables.
 
 ## PR loop (v2, per task, only when `git.enabled`)
 Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge` are denied by the Bash guard; use only these commands.

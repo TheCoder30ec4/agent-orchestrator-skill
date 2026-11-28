@@ -1,0 +1,150 @@
+"""Phase 3: the live dashboard and token counting."""
+import json
+import sys
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_orch as T  # noqa: E402
+import orch  # noqa: E402
+from test_reliability import Rel  # noqa: E402
+
+TEAM = [{"name": "w", "extends": "writer", "owns": ["docs/**"]}]
+EVIL = "<script>alert(1)</script>"
+
+
+def entry(mid, out, ts=None, model="claude-haiku-5-5", inp=1, cache=100):
+    return json.dumps({"timestamp": ts or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.999Z"),
+                       "message": {"id": mid, "model": model,
+                                   "usage": {"input_tokens": inp, "output_tokens": out,
+                                             "cache_creation_input_tokens": 0,
+                                             "cache_read_input_tokens": cache}}}) + "\n"
+
+
+class Board(Rel):
+    def setUp(self):
+        super().setUp()
+        self.html = self.proj / ".claude/orchestrator/dashboard.html"
+
+    def start(self, title="Write the guide"):
+        tasks = [{"id": "T1", "title": title, "agent": "w", "acceptance": ["x"], "size": "S"},
+                 {"id": "T2", "title": "Wrap up", "agent": "orchestrator", "depends_on": ["T1"],
+                  "acceptance": ["x"]}]
+        out = self.init_run(team=TEAM, tasks=tasks)
+        return out
+
+    def page(self):
+        return self.html.read_text()
+
+
+class DashboardTests(Board):
+    def test_written_at_run_start_and_updated_by_commands(self):
+        self.assertIn("dashboard.html", self.start())
+        self.assertIn("Write the guide", self.page())
+        self.assertIn("waiting", self.page())
+        self.cli("task", "start", "T1")
+        self.assertIn("running", self.page())
+        self.assertIn('http-equiv="refresh"', self.page())
+        self.cli("backlog", "add", "tidy later")
+        self.assertIn("tidy later", self.page())
+        self.cli("run", "close", "--status", "aborted")
+        self.assertIn("ABORTED", self.page())
+
+    def test_text_from_agents_is_escaped(self):
+        self.start(EVIL)
+        self.cli("backlog", "add", EVIL)
+        self.assertNotIn(EVIL, self.page())
+        self.assertIn("&lt;script&gt;", self.page())
+
+    def test_can_be_turned_off(self):
+        orch.write_json(self.proj / ".claude/orchestrator/config.json", {"dashboard": False})
+        self.start()
+        self.assertFalse(self.html.exists())
+
+    def test_agent_activity_shows_without_leaking_values(self):
+        self.start()
+        self.cli("task", "start", "T1")
+        self.html.unlink()
+        self.hook("pretool", {"agent_type": "orch-demo-w", "tool_name": "Bash",
+                              "tool_input": {"command": "curl TOKEN=abc123 -H 'Authorization: s3cret' http://x"}})
+        self.assertIn("ran curl", self.page())
+        self.assertNotIn("s3cret", self.page())
+        self.assertNotIn("abc123", self.page())
+
+    def test_a_broken_dashboard_never_breaks_a_command(self):
+        self.start()
+        with mock.patch.object(orch, "render_dashboard", side_effect=KeyError("bad")):
+            self.assertEqual(self.cli("task", "start", "T1")[0], 0)
+        self.assertIn("dashboard", self.cli("status")[1])
+
+    def test_notes_and_times_stay_meaningful(self):
+        self.start()
+        self.cli("task", "skip", "T1", "--reason", "not needed")
+        self.assertNotIn("waits on", self.page())
+        p = self.proj / ".claude/orchestrator/runs/demo/run.json"
+        run = json.loads(p.read_text())
+        run["tasks"]["T1"].update(status="done", due_ts=None, started="2026-01-01T00:00:00+0000",
+                                  finished="2026-01-01T02:00:00+0000")
+        p.write_text(json.dumps(run))
+        self.cli("dashboard")
+        self.assertIn(">120m<", self.page())  # no timebox recorded: do not invent one
+
+    def test_command_prints_path(self):
+        self.start()
+        with mock.patch.object(orch.webbrowser, "open") as opened:
+            rc, out, err = self.cli("dashboard", "--open")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("dashboard.html", out)
+        opened.assert_called_once()
+
+
+class TokenTests(Board):
+    def transcripts(self):
+        main = Path(self.tmp.name) / "sess.jsonl"
+        sub = main.with_suffix("") / "subagents"
+        sub.mkdir(parents=True)
+        main.write_text(entry("old", 999, ts="2000-01-01T00:00:00Z") + entry("m1", 10) + entry("m1", 30))
+        (sub / "agent-abc.jsonl").write_text(entry("s1", 7))
+        return main, sub / "agent-abc.jsonl"
+
+    def test_counts_per_agent_once_per_message_and_only_new_lines(self):
+        self.start()
+        self.cli("task", "start", "T1")
+        main, agent = self.transcripts()
+        self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": "abc",
+                               "agent_type": "orch-demo-w", "transcript_path": str(main)})
+        ctx = orch.Ctx()
+        got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
+        self.assertEqual(got["by_agent"]["manager"]["output"], 30)  # repeated id counted once, old ignored
+        self.assertEqual(got["by_agent"]["w"]["output"], 7)
+        self.assertEqual(got["by_task"]["T1"], 108)
+        with open(agent, "a") as f:
+            f.write(entry("s2", 5) + '{"half a line')
+        got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
+        self.assertEqual(got["by_agent"]["w"]["output"], 12)
+        rc, out, err = self.cli("usage")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("manager", out)
+
+    def test_fallback_agents_are_credited_to_their_role(self):
+        self.start()
+        self.cli("task", "start", "T1")
+        main, agent = self.transcripts()
+        agent.write_text(json.dumps({"message": {"content": '<agent-definition name="orch-demo-w">'}}) + "\n"
+                         + entry("s1", 7))
+        self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": "abc",
+                               "agent_type": "general-purpose", "transcript_path": str(main)})
+        ctx = orch.Ctx()
+        got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
+        self.assertEqual(got["by_agent"]["w"]["output"], 7)
+        self.assertNotIn("general-purpose", got["by_agent"])
+
+    def test_no_transcripts_says_unavailable(self):
+        self.start()
+        self.assertIn("unavailable", self.page())
+
+
+if __name__ == "__main__":
+    unittest.main()
