@@ -9,6 +9,7 @@ persistent run state, execution reports, and the lifecycle hooks.
 Stdlib only. Python 3.8+.  Run `orch.py -h` or `orch.py <cmd> -h`.
 """
 import argparse
+import contextlib
 import fnmatch
 import json
 import os
@@ -24,7 +25,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
@@ -101,6 +102,37 @@ def write_json(path, data):
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     os.replace(tmp, path)  # atomic: a crash never leaves half-written state
+
+
+try:
+    import fcntl
+
+    def _try_lock(f):
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except ImportError:  # Windows
+    import msvcrt
+
+    def _try_lock(f):
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+
+
+@contextlib.contextmanager
+def locked(path):
+    """Exclusive inter-process lock, held until the block ends (or the process dies).
+    write_json stops torn files; this stops two commands overwriting each other's changes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as f:  # closing the file releases the lock
+        waiting = False
+        while True:
+            try:
+                _try_lock(f)
+                break
+            except OSError:
+                if not waiting:
+                    print("waiting for another orch command to finish...", file=sys.stderr)
+                    waiting = True
+                time.sleep(0.05)
+        yield
 
 
 def load_input(arg):
@@ -868,10 +900,11 @@ def record_cost(ctx, run, tid, t):
     if delta <= 0:
         return
     path = ctx.user_orch / "cost_history.json"
-    hist = read_json(path, {}) or {}
     key = f"{t.get('run_model') or task_model(t, run['team']['agents'])}:{t['size']}"
-    hist[key] = (hist.get(key, []) + [round(delta, 2)])[-20:]
-    write_json(path, hist)
+    with locked(path.with_suffix(".lock")):  # shared by every project
+        hist = read_json(path, {}) or {}
+        hist[key] = (hist.get(key, []) + [round(delta, 2)])[-20:]
+        write_json(path, hist)
 
 
 # ----------------------------------------------------------------- run state
@@ -3335,6 +3368,11 @@ def build_parser():
     return ap
 
 
+# Commands that never write run state. Everything else holds the project lock from load to save.
+# ponytail: one lock per project, held across gh calls; narrow it if parallel PR work gets too slow.
+UNLOCKED = {"env", "plan", "status", "stats", "lessons"}
+
+
 def main(argv=None):
     a = build_parser().parse_args(argv)
     if a.cmd == "task" and a.action == "add" and not (a.title and a.agent):
@@ -3345,9 +3383,11 @@ def main(argv=None):
             cmd_hook(None, a)
             return 0
         ctx = Ctx(a.project)
-        rc = {"env": cmd_env, "init": cmd_init, "agent": cmd_agent, "team": cmd_team, "plan": cmd_plan,
-              "run": cmd_run, "task": cmd_task, "status": cmd_status, "stats": cmd_stats,
-              "lessons": cmd_lessons, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd](ctx, a)
+        handler = {"env": cmd_env, "init": cmd_init, "agent": cmd_agent, "team": cmd_team, "plan": cmd_plan,
+                   "run": cmd_run, "task": cmd_task, "status": cmd_status, "stats": cmd_stats,
+                   "lessons": cmd_lessons, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd]
+        with contextlib.nullcontext() if a.cmd in UNLOCKED else locked(ctx.orch / ".lock"):
+            rc = handler(ctx, a)
         return rc or 0
     except OrchError as e:
         print(f"error: {e}", file=sys.stderr)

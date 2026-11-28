@@ -670,7 +670,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.4.0")
+        self.assertEqual(orch.VERSION, "2.4.1")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()
@@ -1149,6 +1149,44 @@ class PrReviewTests(PrBase):
         self.assertTrue(out["dry_run"])
         self.assertFalse([a for a, _ in self.fake.gh_calls if a[:2] == ["pr", "review"]])
         self.assertEqual(self.run_json()["tasks"]["T1"]["review_rounds"], 0)
+
+
+# A real orch.py process with fake gh/git that dawdles between loading and saving run state,
+# so concurrent commands always overlap.
+SLOW_CLI = """
+import json, sys, time
+sys.path[:0] = [{scripts!r}, {tests!r}]
+import orch, test_orch
+fake = test_orch.Fake()
+fake.gh_on("--json headRefOid", json.dumps({{"headRefOid": test_orch.HEAD}}))
+orch.run_gh, orch.run_git = fake.gh, fake.git
+load = orch.Ctx.load_run
+def slow(self, rid=None):
+    run = load(self, rid)
+    time.sleep(0.5)
+    return run
+orch.Ctx.load_run = slow
+sys.exit(orch.main(sys.argv[1:]))
+"""
+
+
+class ConcurrencyTests(V2Base):
+    def test_parallel_commands_keep_every_change(self):
+        pr = {"number": 12, "url": "u", "state": "open", "review": "none", "checks": "none"}
+        self.patch_run(lambda r: [r["tasks"][t].update(pr=dict(pr)) for t in ("T1", "T2")])
+        code = SLOW_CLI.format(scripts=str(SCRIPT.parent), tests=str(ROOT / "tests"))
+        cmds = [["pr", "review", "T1", "--verdict", "approve"],
+                ["pr", "review", "T2", "--verdict", "approve"],
+                ["task", "add", "T9", "--title", "Follow up", "--agent", "api"]]
+        procs = [subprocess.Popen([sys.executable, "-c", code, *c], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for c in cmds]
+        for p in procs:
+            out, err = p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 0, err or out)
+        tasks = self.run_json()["tasks"]
+        self.assertIn("T9", tasks)
+        for t in ("T1", "T2"):
+            self.assertEqual((tasks[t]["review_rounds"], tasks[t]["pr"]["review"]), (1, "approved"), t)
 
 
 class PrStatusMergeTests(PrBase):

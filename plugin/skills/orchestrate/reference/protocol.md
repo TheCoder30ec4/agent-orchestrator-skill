@@ -144,6 +144,8 @@ Readings come from the status line (`install.py statusline`), saved to `~/.claud
 
 ## CLI reference
 
+Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`), so any agent may run them at the same time: they queue instead of overwriting each other. `env`, `plan`, `status`, `stats`, `lessons` and `hook` do not wait.
+
 | Command | Purpose |
 |---|---|
 | `env [--json]` | environment and capability report with fallbacks |

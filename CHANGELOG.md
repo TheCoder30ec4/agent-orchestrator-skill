@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.4.1] - 2026-11-28
+
+### Fixed
+- Concurrent commands no longer lose run state. Two processes (for example two reviewers running `pr review`) could each load `run.json`, change it and save, dropping PR records, verdicts and tasks. State-changing commands now take a per-project file lock, so they run one after another.
+
 ## [2.4.0] - 2026-11-28
 
 ### Added
@@ -125,6 +130,7 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...v2.4.0
 [1.0.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/releases/tag/v1.0.0
