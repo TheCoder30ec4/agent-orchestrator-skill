@@ -1,0 +1,21 @@
+{
+  "name": "agent-orchestrator-everyday",
+  "version": "2.4.0",
+  "description": "Plain-language helper for everyday work: slide decks, web pages, documents, research and simple automation. Plans a small team of specialist agents, checks the result, and saves files in an outputs folder. No technical setup needed.",
+  "keywords": [
+    "presentations",
+    "documents",
+    "html",
+    "research",
+    "writing",
+    "agents",
+    "everyday"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "TheCoder30ec4",
+    "url": "https://github.com/TheCoder30ec4"
+  },
+  "homepage": "https://github.com/TheCoder30ec4/agent-orchestrator-skill",
+  "repository": "https://github.com/TheCoder30ec4/agent-orchestrator-skill"
+}

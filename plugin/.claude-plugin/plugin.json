@@ -1,7 +1,7 @@
 {
-  "name": "agent-orchestrator",
-  "version": "1.0.0",
-  "description": "Dynamic multi-agent orchestration: designs the right team of native subagents for each task, plans dependency waves, delegates, tracks resumable state, and auto-activates in Plan Mode.",
+  "name": "agent-orchestrator-dev",
+  "version": "2.4.0",
+  "description": "Multi-agent orchestration for technical, end-to-end projects: repo-aware PRs, review, security checks and gated deploys. Designs the right team of native subagents, plans dependency waves, tracks resumable state, and auto-activates in Plan Mode.",
   "keywords": [
     "agents",
     "orchestration",
@@ -9,5 +9,11 @@
     "plan-mode",
     "multi-agent"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "author": {
+    "name": "TheCoder30ec4",
+    "url": "https://github.com/TheCoder30ec4"
+  },
+  "homepage": "https://github.com/TheCoder30ec4/agent-orchestrator-skill",
+  "repository": "https://github.com/TheCoder30ec4/agent-orchestrator-skill"
 }

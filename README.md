@@ -4,7 +4,39 @@ A Claude Code plugin that turns Claude into a multi-agent orchestrator. You desc
 
 There is no fixed team. A CSV script gets zero or one helper. A full-stack app gets an architect plus API, UI, schema, DevOps and QA agents. A research report gets researchers, a fact-checker and a writer. When no seed role fits, Claude invents a new specialization.
 
+## Which plugin do I install?
+
+One marketplace (`agent-orchestrator`), two plugins, one shared engine (`orch.py`). **Install one, not both**: both register hooks, so you would get every reminder twice.
+
+| | `agent-orchestrator-dev` | `agent-orchestrator-everyday` |
+|---|---|---|
+| For | Tech users: end-to-end software projects | Non-tech users: decks, HTML pages, documents, research, daily tasks |
+| Covers | Git repo, PRs, review, security, gated deploy | Plain-language, deliverable-first teams (typically 1-3 agents). No git |
+| Skill | `/agent-orchestrator-dev:orchestrate` | `/agent-orchestrator-everyday:orchestrate` |
+
+Quick install (default is `dev`; GitHub source, auto-update on):
+
+```bash
+git clone https://github.com/TheCoder30ec4/agent-orchestrator-skill && cd agent-orchestrator-skill
+python3 install.py plugin --variant dev        # or: --variant everyday
+```
+
+Full details, manual commands and auto-update are in §6. Sections below use the dev skill name; for everyday, replace `agent-orchestrator-dev` with `agent-orchestrator-everyday`.
+
 ---
+
+## Cost: model routing and usage budget (dev plugin)
+
+- **Manager on Opus.** Run `/model opus` for the whole run. The skill's `model: opus` only covers a turn started with the slash command.
+- **Cheapest capable model per task.** Haiku for well-specified code, tests and docs; Sonnet to judge each task and for tricky code; Opus for architecture and security. A task that fails twice moves up one tier.
+- **Skills per agent.** Up to 3 are preloaded; installing a new one needs your yes. Code-writing agents also carry [ponycave](https://github.com/TheCoder30ec4/ponycave-skill).
+- **Session budget.** Sized tasks (`S`, `M`, `L`) are split into what fits now and what waits for later sessions.
+
+```bash
+python3 install.py statusline   # records your 5-hour usage so plans can use it
+```
+
+The status line is a terminal feature, and has not been verified in the VS Code panel. Without a reading, give the percentage left from `/usage`. Costs are estimates, not enforced limits.
 
 ## 1. What it does
 
@@ -111,14 +143,14 @@ Agents don't talk to each other directly. The orchestrator is the hub.
 
 ## 5. Plan Mode integration
 
-There is no "Plan Mode entered" hook event in Claude Code. What exists is the `permission_mode` field on every hook input. The plugin's `UserPromptSubmit` hook checks it, and when it is `"plan"` it injects context telling Claude to use the `agent-orchestrator:orchestrate` workflow. This happens on every prompt submitted in Plan Mode. Verified live: `claude -p --permission-mode plan` received the injected context.
+There is no "Plan Mode entered" hook event in Claude Code. What exists is the `permission_mode` field on every hook input. The plugin's `UserPromptSubmit` hook checks it, and when it is `"plan"` it injects context telling Claude to use the installed variant's `orchestrate` workflow (`agent-orchestrator-dev:orchestrate` or `agent-orchestrator-everyday:orchestrate`). This happens on every prompt submitted in Plan Mode. Verified live: `claude -p --permission-mode plan` received the injected context.
 
 Limitations and controls:
 - The hook fires when you **submit a prompt** while in Plan Mode, not at the moment you toggle into it.
 - To skip the hook for one prompt, add `[no-orchestrate]` to it.
 - To disable it, set `"plan_mode_trigger": false` in a config file (see §7).
 - In Plan Mode Claude writes only the plan file: the team specs and tasks as an `orch-plan` block. Agents are created only after you approve (ExitPlanMode).
-- Outside Plan Mode, the same hook adds a short hint when a prompt looks like multi-part work (at least `suggest_min_words` words plus a keyword such as build, research, app, pipeline). The hint tells Claude to load the skill, and the skill's sizing step keeps small tasks direct. You can also call it explicitly with `/agent-orchestrator:orchestrate <task>`. Set `"suggest_outside_plan_mode": false` to turn the hint off.
+- Outside Plan Mode, the same hook adds a short hint when a prompt looks like multi-part work (at least `suggest_min_words` words plus a keyword such as build, research, app, pipeline). The hint tells Claude to load the skill, and the skill's sizing step keeps small tasks direct. You can also call it explicitly with `/agent-orchestrator-dev:orchestrate <task>`. Set `"suggest_outside_plan_mode": false` to turn the hint off.
 
 ### Authorizing agent spawning (your opt-in)
 
@@ -149,20 +181,29 @@ Requirements:
 **Option A: plugin (recommended; CLI, VS Code and Desktop share it)**
 
 ```bash
-git clone <this repo> ~/agent-orchestrator && cd ~/agent-orchestrator
-python3 install.py plugin              # = claude plugin marketplace add . && claude plugin install agent-orchestrator@agent-orchestrator
-# or by hand inside Claude Code:
-#   /plugin marketplace add ~/agent-orchestrator
-#   /plugin install agent-orchestrator@agent-orchestrator
+git clone https://github.com/TheCoder30ec4/agent-orchestrator-skill ~/agent-orchestrator && cd ~/agent-orchestrator
+python3 install.py plugin --variant dev          # default; or --variant everyday
+python3 install.py plugin --variant everyday --local   # use this checkout, skip auto-update
+python3 install.py plugin --no-auto-update       # GitHub source, but do not enable auto-update
+```
+
+Install one variant only (both would double the hook reminders). By hand:
+
+```bash
+claude plugin marketplace add TheCoder30ec4/agent-orchestrator-skill
+claude plugin install agent-orchestrator-dev@agent-orchestrator        # or agent-orchestrator-everyday@agent-orchestrator
 ```
 
 Restart Claude Code, or run `/reload-plugins`.
 
-To try it without installing:
+To try it without installing: `claude --plugin-dir ~/agent-orchestrator/plugin` (dev) or `--plugin-dir ~/agent-orchestrator/plugin-everyday`.
 
-```bash
-claude --plugin-dir ~/agent-orchestrator/plugin
-```
+**Auto-update.** Claude Code leaves auto-update **off** for third-party marketplaces. `install.py` turns it on for this one (unless you pass `--local` or `--no-auto-update`) by writing `extraKnownMarketplaces.agent-orchestrator.autoUpdate: true` to your settings. It saves a `.bak` first and prints the change. To do it yourself: `/plugin` > Marketplaces tab > select `agent-orchestrator` > Enable auto-update.
+
+- Claude Code checks in interactive sessions after your first message, with a random delay of up to 10 minutes. The update is applied on disk and takes effect on the next launch or `/reload-plugins`.
+- Updates are detected by the `version` in the plugin's `plugin.json`, so every release bumps it.
+- `DISABLE_AUTOUPDATER=1` (and the related variables) turns auto-update off. `FORCE_AUTOUPDATE_PLUGINS=1` keeps plugin auto-update on when Claude Code's own updater is off. Plugin auto-update may be skipped on package-manager installs unless that variable is set (unverified).
+- Docs: https://code.claude.com/docs/en/plugins/loading.md and https://code.claude.com/docs/en/plugins/host-marketplace.md
 
 **Option B: plain skill plus hooks (no plugin system)**
 
@@ -210,8 +251,8 @@ Global reusable agents live in `~/.claude/agents/` (`--scope user`, or `agent pr
 ```bash
 claude                                   # then Shift+Tab to Plan Mode and describe the project
 claude --permission-mode plan            # start in Plan Mode
-> /agent-orchestrator:orchestrate Build a task manager with auth, DB, React UI, Docker and tests
-> /agent-orchestrator:orchestrate status # or: resume
+> /agent-orchestrator-dev:orchestrate Build a task manager with auth, DB, React UI, Docker and tests
+> /agent-orchestrator-dev:orchestrate status # or: resume
 ```
 
 Headless or CI use works with subagents. Agent teams are not available in `-p`.
@@ -243,6 +284,36 @@ Progress: 3/6 tasks (50%)   Verified subagent spawns (hook log): 4 started, 3 fi
 | orch-taskapp-1f3a-ui | Frontend Engineer | RUNNING |
 | orch-taskapp-1f3a-qa | QA Engineer | PENDING |
 ```
+
+### GitHub repo flow (v2, opt-in)
+
+Give the orchestrator a repo (or run it in a clone with a GitHub `origin`) and it asks whether to enable the repo flow. With no repo, or if you say no, everything works exactly as in v1.
+
+Requires `git` and `gh` 2.40.0+ logged in (`gh auth login`); admin on the repo is needed to apply settings. Details: `plugin/skills/orchestrate/reference/environments.md`.
+
+1. **Phase R:** `git detect` (greenfield or brownfield), a deploy interview, a dry repo plan and deploy plan. Your plan approval is the yes for those exact commands.
+2. **PR loop per task:** author branches and runs `pr open`; a different reviewer agent runs `pr review`; fix rounds repeat (after `max_review_rounds` it asks you); `pr status` until the gate is ready; `pr merge`. The gate is the `orch/review` status plus required checks (`ci`, `codeql`).
+3. **Main health:** `git health` after merges and before closing; failures become `main-guardian` tasks.
+4. **Deploy:** merging triggers the generated workflow, which waits for your approval in GitHub. The orchestrator never approves or triggers a deploy and never sees a secret: you run `gh secret set` yourself (see `plugin/skills/orchestrate/reference/deploy.md`).
+
+```bash
+$ORCH git detect                                  # read-only, always available
+$ORCH git plan                                    # dry run
+$ORCH deploy plan --answers answers.json          # print only
+$ORCH pr status --all
+```
+
+#### Agent commit identity
+
+Each agent commits as `<Pokemon> <agent> agent` (for example `Pikachu reviewer agent`) with your own email plus-addressed (`you+api@example.com`, from `git config user.email`), so mail stays deliverable and each agent is a distinct author. Run `$ORCH git identity [AGENT]` to see the name, email and `commit_flags`; `task start` prints them too, and the orchestrator passes them to each agent. Commits use conventional messages plus an `Orch-Task` trailer and no Claude co-author trailer.
+
+GitHub links a commit to an account by email. Plus addresses are not linked unless you add them to your account, so the commit shows the agent's name with a default avatar. For an agent to have its own avatar, set `git.agent_emails` to an address of a separate account (for example a bot account). With `git.agent_email_mode: "same"` every agent appears as your own account. Squash merges keep agent credit through `Co-authored-by` trailers; `merge_method: rebase` keeps the authors on main. Set `git.agent_identity: false` to switch this off.
+
+**Pokemon names.** They show in the team tree, the status table and each agent's label (with or without the repo flow); commits use them only with the repo flow. The Pokemon comes from the agent's role (`reviewer` Pikachu, `backend` Machamp, `architect` Alakazam, and so on); agents with no mapped role get a stable pick from a pool, never the same one as a teammate. Override per agent with `git.agent_pokemon` (`{"api": "Gengar"}`), or change the template with `git.agent_name_format` (`{pokemon}`, `{owner}`, `{agent}`). `git identity` also prints `pokemon` and `dex`.
+
+**Avatar images.** `python3 scripts/fetch_pokemon_sprites.py --all` downloads the official artwork to `~/.claude/orchestrator/avatars/<pokemon>.png` (`--pokemon NAME...` for a few, `--dry-run` to print URLs). Nothing displays or uploads these files for you: upload one yourself as the profile picture of whichever account an agent commits as. Registering plus addresses at Gravatar is not documented by GitHub to change commit avatars, so don't rely on it. The artwork is owned by Nintendo / Game Freak, so it is for personal avatar use only and is kept out of this repo: the script refuses a destination inside the checkout.
+
+A Bash guard blocks force-push, pushes to the base branch and raw `gh pr merge`. It is a seatbelt; the real enforcement is the GitHub ruleset and environment reviewers.
 
 ## 10. Using it from VS Code
 
@@ -315,7 +386,7 @@ Token and context usage: every subagent has its own context window. Set `maxTurn
 | Need to see what the hooks receive | Start Claude with `ORCH_HOOK_LOG=/tmp/orch-hooks.jsonl` set. Every hook invocation and its payload is appended to that file. |
 | `task start` refuses | Read the message: dependency not done, already done (resume protection), or retry limit reached. |
 | Write denied by "agent-orchestrator" | Ownership is working as designed. Re-split `owns`, or route the change to the owner. |
-| `run X is still active` | Resume it (`/agent-orchestrator:orchestrate resume`), or `orch.py run close --status aborted`. |
+| `run X is still active` | Resume it (`/agent-orchestrator-dev:orchestrate resume`), or `orch.py run close --status aborted`. |
 | Invalid agent file | `orch.py agent validate <name or path>` |
 | Hook errors | Hooks never block on internal errors; they print to stderr. Run `echo '{}' \| python3 …/orch.py hook session` to debug. |
 | Python not found (Windows) | Make sure `python3` is on PATH, or edit the commands in `hooks/hooks.json` to use `py -3`. |
@@ -333,7 +404,7 @@ Token and context usage: every subagent has its own context window. Set `maxTurn
 ## Testing
 
 ```bash
-python3 -m unittest discover tests                 # 37 unit tests: factory, validation, plans, state, hooks, packaging
+python3 -m unittest discover tests                 # 131 unit tests: factory, validation, plans, state, hooks, packaging
 claude plugin validate plugin
 python3 tests/e2e/run_e2e.py T1 --workdir /tmp/e2e # live acceptance tests T1..T6 (real tokens; budget-capped)
 ```
@@ -347,12 +418,16 @@ The E2E tests only count evidence from the stream-json transcript and the files 
 ## Layout
 
 ```
-.claude-plugin/marketplace.json     local marketplace
+.claude-plugin/marketplace.json     marketplace listing both plugins
+plugin/                             source tree AND the dev release (agent-orchestrator-dev)
+plugin-everyday/                    GENERATED, committed: plugin/ + variants/everyday/ (do not edit by hand)
+variants/everyday/                  overlay for the everyday release (+ exclude.txt)
+scripts/build_variants.py           regenerates plugin-everyday/ (--check verifies it is in sync)
 plugin/.claude-plugin/plugin.json
 plugin/hooks/hooks.json             UserPromptSubmit, SessionStart, PreToolUse, SubagentStart/Stop
 plugin/skills/orchestrate/
   SKILL.md                          the orchestrator workflow
-  reference/{protocol,environments}.md
+  reference/{protocol,environments,deploy}.md
   templates/{agent.md.tmpl,roles.json}
   config/defaults.json
   scripts/orch.py                   agent factory, registry, planner, task manager, env check, hooks

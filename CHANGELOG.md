@@ -5,6 +5,78 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-11-28
+
+### Added
+- Task `model` and `size` fields. `task start` prints the model for the Agent call and goes one tier up from the third attempt.
+- Budget planning: `plan --check` splits sized tasks into usage sessions, and `task start` refuses a task that does not fit (`--left`, `--force`). `python3 install.py statusline` records the usage limit for it; measured task costs replace the initial guesses.
+- `judge` role (read-only, Sonnet) that verifies each task.
+- Agent Pokemon names show in the team tree, the status table and `task start`, not only in commits.
+- [ponycave](https://github.com/TheCoder30ec4/ponycave-skill) (MIT) built into the prompt of code-writing seed roles; `"discipline": null` turns it off.
+
+### Changed
+- Cheaper dev defaults: implementer roles run on Haiku, the reviewer on Sonnet; the manager is asked to run on Opus (`model: opus` in the skill).
+- The skill picks up to 3 skills per agent and asks before installing any.
+
+### Fixed
+- Docs no longer claim that registering plus addresses at Gravatar gives GitHub commit avatars.
+- An agent spec's `skills` list was written as one comma-joined string; it is now a YAML list.
+
+## [2.3.1] - 2026-11-14
+
+### Fixed
+- gh invocations verified against the real CLI. `git detect` called `gh repo view -R OWNER/REPO`, which does not exist (the repo is positional), so every detect field came back null. Empty repos (`defaultBranchRef.name == ""`) now report `default_branch: null`, `empty: true`.
+- `git plan` on an empty remote with no local commit now plans with a clear BLOCKED bootstrap warning in dry-run instead of failing; `--apply` still stops with `make an initial commit first`.
+
+### Added
+- argv-shape tests for every gh call site.
+
+## [2.3.0] - 2026-11-14
+
+### Changed
+- Agent commit names now read `<Pokemon> <agent> agent` (for example `Pikachu reviewer agent`). Default `git.agent_name_format` is `{pokemon} {agent} agent`; `{owner}` still works. Emails are unchanged.
+
+### Added
+- Built-in role-to-Pokemon table with a deterministic, collision-free fallback pool; `git.agent_pokemon` overrides per agent. `git identity` prints `pokemon` and `dex`.
+- `scripts/fetch_pokemon_sprites.py` downloads official artwork outside the repo for Gravatar avatars (personal use; artwork is Nintendo / Game Freak property and is never committed).
+
+## [2.2.0] - 2026-11-14
+
+### Added
+- **Per-agent commit identity:** `git identity [AGENT]` prints each agent's author name (`<owner> <agent> agent`), plus-addressed email, `commit_flags` and `Co-authored-by` trailer. Config: `git.agent_identity`, `agent_name_format`, `agent_owner`, `agent_email_mode` (`plus`|`same`), `agent_emails`.
+- `task start` prints the commit flags; `pr open` returns `identity_warnings`; squash `pr merge` adds `Co-authored-by` trailers for the other agents on the branch.
+
+## [2.1.0] - 2026-11-14
+
+Splits the project into two releases that share one engine.
+
+### Added
+- **Two plugins in one marketplace:** `agent-orchestrator-dev` (end-to-end projects: git repo, PRs, review, security, gated deploy) and `agent-orchestrator-everyday` (decks, HTML pages, documents, research, daily tasks; no git). Install one, not both.
+- **`install.py plugin --variant dev|everyday`** (default `dev`), with `--local` (use the checkout, no auto-update) and `--no-auto-update`.
+- **Auto-update support:** `install.py` enables `extraKnownMarketplaces.agent-orchestrator.autoUpdate` (with a `.bak` and a printed change) so new versions arrive on their own. Releases bump `version` in `plugin.json`.
+- `scripts/build_variants.py` generates `plugin-everyday/` from `plugin/` plus `variants/everyday/`; `--check` fails if it is out of sync.
+
+### Changed
+- `orch.py` is name-agnostic: the plugin name is read from `.claude-plugin/plugin.json` at runtime (skill reference, plugin detection, hook messages).
+- The plugin formerly named `agent-orchestrator` is now `agent-orchestrator-dev`; its skill is `/agent-orchestrator-dev:orchestrate`. Workflow unchanged.
+
+## [2.0.0] - 2026-11-14
+
+Adds an opt-in GitHub repo flow. With no repo given, or `git.enabled` false (the default), v1 behaves exactly as before.
+
+### Added
+- **Phase R (repo intake).** `git detect` classifies greenfield or brownfield; a deploy interview (AskUserQuestion); a repo plan and deploy plan approved together with the team plan.
+- **`git` commands:** `git detect`, `git plan` (dry by default; `--write`, `--apply --yes`), `git health` (`--create-tasks`).
+- **`pr` commands:** `pr open`, `pr review`, `pr status`, `pr merge`: author, reviewer, fix rounds (escalate to the user after `max_review_rounds`), a security gate, and a merge gated on the `orch/review` status plus required checks.
+- **`deploy plan`:** renders deploy workflows, a credential checklist and environment settings. It never sets secrets, never triggers or approves a deploy; environments always require reviewers.
+- **Bash guard** (PreToolUse): denies force-push, pushes to base, raw `gh pr merge`, `--admin` and self-review; asks before secret, variable, workflow and settings changes.
+- **Roles:** `reviewer`, `security-gate`, `release-engineer`, `repo-architect`, `main-guardian`.
+- **`git` config block**, task fields (`branch`, `pr`, `review_rounds`, `finding`), and GitHub templates (ruleset, CI, CodeQL, Dependabot, optional Sonar, deploy workflows for Pages, Vercel, Netlify, Fly, Render, Railway, AWS, GCP and Azure).
+- **Docs:** `reference/deploy.md` (credentials by target), gh requirements in `reference/environments.md`.
+
+### Changed
+- `status` shows PR state and `status --json` gains a `prs` key, only when git is enabled.
+
 ## [1.0.0] - 2026-11-11
 
 First public release.
@@ -53,5 +125,6 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...v2.4.0
 [1.0.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/releases/tag/v1.0.0

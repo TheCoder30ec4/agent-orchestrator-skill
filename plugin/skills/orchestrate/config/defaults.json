@@ -11,5 +11,29 @@
   "enforce_ownership": true,
   "protect_core": true,
   "suggest_outside_plan_mode": true,
-  "suggest_min_words": 10
+  "suggest_min_words": 10,
+  "git": {
+    "enabled": false,
+    "remote": "origin",
+    "default_branch": "main",
+    "branch_prefix": "orch",
+    "max_review_rounds": 3,
+    "merge_method": "squash",
+    "auto_merge": true,
+    "delete_branch": true,
+    "required_checks": ["ci", "codeql", "orch/review"],
+    "required_approvals": 0,
+    "codeql": true,
+    "dependabot": true,
+    "secret_scanning": true,
+    "sonar": false,
+    "health_fail_on": ["critical", "high"],
+    "deploy_requires_approval": true,
+    "agent_identity": true,
+    "agent_owner": "",
+    "agent_name_format": "{pokemon} {agent} agent",
+    "agent_email_mode": "plus",
+    "agent_emails": {},
+    "agent_pokemon": {}
+  }
 }

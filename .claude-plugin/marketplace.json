@@ -1,14 +1,19 @@
 {
   "name": "agent-orchestrator",
   "owner": {
-    "name": "local"
+    "name": "TheCoder30ec4"
   },
   "plugins": [
     {
-      "name": "agent-orchestrator",
+      "name": "agent-orchestrator-dev",
       "source": "./plugin",
-      "description": "Dynamic multi-agent orchestration skill, agent factory, and hooks for Claude Code."
+      "description": "For technical users: end-to-end software projects with repo-aware PRs, review, security checks and gated deploys."
+    },
+    {
+      "name": "agent-orchestrator-everyday",
+      "source": "./plugin-everyday",
+      "description": "For everyday work: decks, web pages, documents, research and daily tasks in plain language, no git."
     }
   ],
-  "description": "Local marketplace for the agent-orchestrator plugin."
+  "description": "Dynamic multi-agent orchestration for Claude Code: a dev plugin and an everyday plugin."
 }

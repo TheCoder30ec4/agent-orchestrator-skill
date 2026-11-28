@@ -33,12 +33,16 @@ Please don't report model judgement as a bug unless it contradicts the skill's r
 - Keep changes small and focused, and link the issue.
 - Use the stdlib only: no new dependencies for `orch.py` or `install.py`.
 - Add or adjust a test in `tests/test_orch.py` for any logic change, then run `python3 -m unittest discover tests`.
-- Run `claude plugin validate plugin`.
+- Run `claude plugin validate plugin` and `claude plugin validate plugin-everyday`.
+- If you touched `plugin/` or `variants/`, run `python3 scripts/build_variants.py` and commit the regenerated `plugin-everyday/`.
 - Keep `SKILL.md` under 500 lines and hooks fail-open (exit 0 on internal errors).
 - Update `CHANGELOG.md` under **[Unreleased]**.
 - Live E2E runs (`tests/e2e/run_e2e.py`) cost real tokens. Run them only for changes to the skill workflow or hooks, and include the results.
 
 ## Releasing (maintainers)
-1. Move the **[Unreleased]** entries into a new version section in `CHANGELOG.md`.
-2. Bump `version` in `plugin/.claude-plugin/plugin.json` and `VERSION` in `orch.py`.
-3. Tag `vX.Y.Z` and publish a GitHub release using that version's changelog section as the release notes.
+Edit `plugin/` (shared engine + dev release) or `variants/everyday/` (everyday overlay). Never edit `plugin-everyday/` by hand: it is generated.
+
+1. Run `python3 scripts/build_variants.py` to regenerate `plugin-everyday/`, then `python3 scripts/build_variants.py --check` (must pass).
+2. Bump `version` in `plugin/.claude-plugin/plugin.json`, `variants/everyday/.claude-plugin/plugin.json` and `VERSION` in `orch.py`, all to the same value. Set it only in `plugin.json`, not in `marketplace.json`. Auto-update detects releases by this `version`, so every release must bump it.
+3. Move the **[Unreleased]** entries into a new version section in `CHANGELOG.md`.
+4. Push, then tag `vX.Y.Z` and publish a GitHub release using that version's changelog section as the release notes.
