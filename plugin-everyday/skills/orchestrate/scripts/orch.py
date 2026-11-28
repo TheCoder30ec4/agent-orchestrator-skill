@@ -1452,24 +1452,32 @@ def short(n):
 
 # ------------------------------------------------------------------ dashboard
 
+# A terminal look, so always dark. Colour only backs up the symbol and word of each status.
 DASH_CSS = """
-:root{--bg:#f6f7f9;--card:#fff;--ink:#1b1f24;--dim:#5b6470;--line:#e3e6ea;--accent:#2563eb;
---ok:#15803d;--bad:#b91c1c;--warn:#a16207}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1216;--card:#181d23;--ink:#e8ebef;--dim:#9aa4b1;
---line:#2a313a;--accent:#60a5fa;--ok:#4ade80;--bad:#f87171;--warn:#facc15}}
+:root{color-scheme:dark;--bg:#0b0e0c;--panel:#0f1411;--ink:#c8e6c9;--dim:#7f9a86;--line:#2c4433;
+--accent:#5fd7ff;--ok:#5fff87;--bad:#ff6b6b;--warn:#ffd75f}
 *{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--ink);
-font:14px/1.45 system-ui,-apple-system,sans-serif}main{max-width:1100px;margin:auto}
-h1{font-size:20px;margin:0}h2{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);
-margin:0 0 8px}header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:baseline}
-.grid{display:grid;gap:12px;margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
-.card,section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
-section{margin-top:12px}.big{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+main{max-width:1100px;margin:auto}h1{font-size:15px;margin:0;color:var(--ok)}
+header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.prompt{color:var(--dim);margin-bottom:6px}.prompt b{color:var(--ok)}
+.cursor{display:inline-block;width:.6em;height:1.1em;vertical-align:text-bottom;background:var(--ok);
+animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}
+@media (prefers-reduced-motion:reduce){.cursor{animation:none}}
+.grid{display:grid;column-gap:12px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.grid>*{min-width:0}
+.card,section{position:relative;background:var(--panel);border:1px solid var(--line);
+padding:16px 12px 10px;margin-top:18px}
+h2{position:absolute;top:-10px;left:8px;margin:0;padding:0 6px;background:var(--bg);color:var(--accent);
+font-size:12px;font-weight:600;text-transform:uppercase}h2::before{content:"[ "}h2::after{content:" ]"}
+.big{font-size:20px;font-weight:700;color:var(--ok)}
 .dim{color:var(--dim)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.run{color:var(--accent)}
-.bar{height:7px;border-radius:4px;background:var(--line);overflow:hidden;margin:6px 0}
-.bar i{display:block;height:100%;background:var(--accent)}.scroll{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
-th{font-size:12px;color:var(--dim);font-weight:500}td.t{white-space:normal;min-width:180px}ul{margin:0;padding-left:18px}
+.bar{color:var(--ok);white-space:pre;overflow:hidden;margin:2px 0}.bar i{font-style:normal;color:var(--line)}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:3px 8px;white-space:nowrap}tbody tr:hover{background:#17211b}
+th{color:var(--dim);font-weight:400;text-transform:uppercase;border-bottom:1px dashed var(--line)}
+td.t{white-space:normal;min-width:180px}ul{margin:0;padding:0;list-style:none;overflow-wrap:anywhere}
+li::before{content:"> ";color:var(--dim)}p{margin:6px 0 0}
 """
 STATE = {"done": ("✓", "done", "ok"), "in_progress": ("▶", "running", "run"), "failed": ("✗", "failed", "bad"),
          "pending": ("○", "waiting", "dim"), "ready": ("○", "ready", "dim"), "blocked": ("‖", "blocked", "warn"),
@@ -1480,9 +1488,9 @@ def e(value):
     return html.escape(str(value), quote=True)
 
 
-def bar(fraction):
-    pct = max(0, min(100, 100 * fraction))
-    return f'<div class="bar"><i style="width:{pct:.0f}%"></i></div>'
+def bar(fraction, width=24):
+    full = round(width * max(0, min(1, fraction)))
+    return f'<div class="bar">[{"█" * full}<i>{"░" * (width - full)}</i>]</div>'
 
 
 def card(title, big, *rest):
@@ -1580,7 +1588,7 @@ def render_dashboard(ctx, run):
 
     most = max([r["total"] for r in tokens["by_agent"].values()] or [1])
     token_rows = "".join(
-        f"<tr><td>{e(n)}</td><td style='width:60%'>{bar(r['total'] / most)}</td><td>{e(short(r['total']))}</td>"
+        f"<tr><td>{e(n)}</td><td>{bar(r['total'] / most)}</td><td>{e(short(r['total']))}</td>"
         f"<td class='dim'>{e(short(r['output']))} out</td></tr>"
         for n, r in sorted(tokens["by_agent"].items(), key=lambda kv: -kv[1]["total"]))
 
@@ -1596,6 +1604,7 @@ def render_dashboard(ctx, run):
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="refresh" content="3"><title>{e(run['title'])}</title><style>{DASH_CSS}</style></head><body><main>
+<div class="prompt"><b>$</b> orch dashboard --run {e(run['id'])}<span class="cursor"></span></div>
 <header><h1>{e(run['title'])} <span class="dim">run {e(run['id'])}</span></h1>
 <div><b>{e(status)}</b> <span class="dim">updated {e(time.strftime('%H:%M:%S'))}</span></div></header>
 <div class="grid">{''.join(cards)}</div>

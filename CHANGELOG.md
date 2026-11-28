@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 - Live HTML dashboard per run (`dashboard [--open]`): session limit, deadline, progress, tokens, running tasks, plan, tokens by agent, backlog, activity and problems.
 - `usage`: session limit and tokens used by the run, per agent.
+- The dashboard has a terminal look: monospace, boxed panels and text progress bars.
 
 ### Changed
 - The skill reports one line per wave in chat instead of status tables.
