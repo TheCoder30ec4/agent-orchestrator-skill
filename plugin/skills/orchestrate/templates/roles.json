@@ -59,7 +59,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "Frontend source files",
       "Frontend tests"
@@ -68,7 +68,8 @@
       "Build/lint passes",
       "Frontend tests pass",
       "Every API call matches the contract"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "backend": {
     "role": "Backend Engineer",
@@ -95,7 +96,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "Backend source files",
       "Backend tests"
@@ -104,7 +105,8 @@
       "Backend tests pass",
       "Every contract endpoint is implemented with the specified status codes",
       "No secrets hardcoded"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "database": {
     "role": "Database Engineer",
@@ -131,7 +133,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "Schema/migration files",
       "Schema documentation"
@@ -140,7 +142,8 @@
       "Migrations apply cleanly on an empty database",
       "Constraints reject invalid rows",
       "Schema matches the data model contract"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "devops": {
     "role": "DevOps Engineer",
@@ -165,7 +168,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "constraints": [
       "Never push images, deploy, or call cloud APIs"
     ],
@@ -176,7 +179,8 @@
       "`docker build` succeeds if Docker is available (else report not run)",
       "Config files parse",
       "No secrets committed"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "qa": {
     "role": "QA Engineer",
@@ -201,7 +205,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "Test files",
       "Defect list with owners"
@@ -209,7 +213,8 @@
     "validation": [
       "All tests executed with results recorded",
       "Each failure maps to a specific owner"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "security": {
     "role": "Security Reviewer",
@@ -303,7 +308,8 @@
     "validation": [
       "Evaluation script runs and reports metrics",
       "Works without unavailable API keys or reports clearly"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "data-engineer": {
     "role": "Data Engineer",
@@ -328,7 +334,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "Pipeline source",
       "Pipeline tests and fixtures"
@@ -336,7 +342,8 @@
     "validation": [
       "Pipeline tests pass",
       "Malformed input is rejected with a clear error"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "evaluator": {
     "role": "Evaluation Engineer",
@@ -518,7 +525,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "Automation source",
       "Tests"
@@ -526,7 +533,8 @@
     "validation": [
       "Tests pass with external services mocked",
       "Re-running produces no duplicate side effects"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "mobile-engineer": {
     "role": "Mobile Engineer",
@@ -550,7 +558,7 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "Mobile source files",
       "Tests"
@@ -558,7 +566,8 @@
     "validation": [
       "App builds",
       "Tests pass"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "generalist": {
     "role": "Specialist",
@@ -580,13 +589,14 @@
       "Edit",
       "Bash"
     ],
-    "model": "sonnet",
+    "model": "haiku",
     "outputs": [
       "The requested deliverable"
     ],
     "validation": [
       "The deliverable runs or is checked against the request"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "reviewer": {
     "role": "Code Reviewer",
@@ -610,7 +620,7 @@
       "Glob",
       "Bash"
     ],
-    "model": "opus",
+    "model": "sonnet",
     "outputs": [
       "Review verdict recorded via orch.py pr review",
       "Actionable comments (file:line, problem, fix)"
@@ -694,7 +704,8 @@
       "Workflow YAML parses",
       "Actions pinned to exact release tags",
       "Every deploy job uses a protected environment"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "repo-architect": {
     "role": "Repository Architect",
@@ -729,7 +740,8 @@
       "Generated files contain no unfilled tokens",
       "Existing files not overwritten",
       "No --apply was run"
-    ]
+    ],
+    "discipline": "ponycave"
   },
   "main-guardian": {
     "role": "Main Branch Guardian",
@@ -763,6 +775,40 @@
       "Finding no longer reported by git health",
       "Regression test passes",
       "Nothing pushed to base"
+    ],
+    "discipline": "ponycave"
+  },
+  "judge": {
+    "role": "Task Judge",
+    "description": "Judges one finished task: reads the diff, runs the acceptance checks and returns pass or fail with evidence. Never edits code.",
+    "objective": "Give the manager a trustworthy pass or fail verdict so the manager does not have to read the diff.",
+    "responsibilities": [
+      "Read the diff of the task's files only",
+      "Run every acceptance command yourself",
+      "Check the changes against the contracts and the task's ownership",
+      "Return PASS or FAIL; for FAIL, give specific, actionable feedback the author can fix"
+    ],
+    "expertise": [
+      "code review",
+      "testing"
+    ],
+    "tools": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash"
+    ],
+    "model": "sonnet",
+    "outputs": [
+      "Verdict (PASS or FAIL) with evidence per acceptance criterion"
+    ],
+    "validation": [
+      "Every acceptance criterion has its own result and evidence",
+      "No file was modified"
+    ],
+    "constraints": [
+      "Do not trust the author's report; verify it",
+      "Keep the verdict short: only failures need detail"
     ]
   }
 }

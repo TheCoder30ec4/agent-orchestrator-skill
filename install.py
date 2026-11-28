@@ -4,6 +4,7 @@
   python3 install.py plugin [--variant dev|everyday] [--scope user|project|local] [--local] [--no-auto-update]
                                                             # recommended (CLI, VS Code, Desktop)
   python3 install.py skill  [--scope user|project] [--project DIR] [--no-hooks]
+  python3 install.py statusline                              # record usage limits for budget planning
   python3 install.py zip    [--out FILE]                    # skill ZIP for claude.ai upload
   python3 install.py uninstall [--scope user|project] [--project DIR]
   python3 install.py authorize   [--scope user|project] [--project DIR]  # your opt-in line in CLAUDE.md
@@ -102,6 +103,29 @@ def is_ours(group):
                for h in group.get("hooks", []))
 
 
+def statusline_command():
+    return f'python3 "{SKILL_SRC / "scripts" / "orch.py"}" hook statusline'
+
+
+def statusline(a):
+    path = config_dir() / "settings.json"
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+    except json.JSONDecodeError:
+        sys.exit(f"{path} is not valid JSON; fix it first (nothing changed)")
+    current = settings.get("statusLine")
+    if current and "hook statusline" not in current.get("command", ""):
+        sys.exit(f"{path} already has a statusLine; not overwriting it:\n  {current.get('command')}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        backup = path.with_name(f"{path.name}.bak-{time.strftime('%Y%m%d%H%M%S')}")
+        shutil.copy(path, backup)
+        print(f"backup: {backup}")
+    settings["statusLine"] = {"type": "command", "command": statusline_command()}
+    path.write_text(json.dumps(settings, indent=2) + "\n")
+    print(f"changed {path}: statusLine = {statusline_command()}")
+
+
 def edit_settings(path, add_hooks):
     path.parent.mkdir(parents=True, exist_ok=True)
     settings = {}
@@ -122,6 +146,8 @@ def edit_settings(path, add_hooks):
         hooks.setdefault(ev, []).extend(groups)
     if not hooks:
         settings.pop("hooks")
+    if add_hooks is None and "orch.py" in settings.get("statusLine", {}).get("command", ""):
+        del settings["statusLine"]
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(settings, indent=2) + "\n")
     os.replace(tmp, path)
@@ -206,10 +232,12 @@ def main():
         p.add_argument("--project", default=os.getcwd())
         if name == "skill":
             p.add_argument("--no-hooks", action="store_true")
+    sub.add_parser("statusline")
     p = sub.add_parser("zip")
     p.add_argument("--out", default=str(ROOT / "dist" / "orchestrate-skill.zip"))
     a = ap.parse_args()
     {"plugin": install_plugin, "skill": install_skill, "uninstall": uninstall, "zip": make_zip,
+     "statusline": statusline,
      "authorize": authorize, "unauthorize": unauthorize}[a.cmd](a)
 
 

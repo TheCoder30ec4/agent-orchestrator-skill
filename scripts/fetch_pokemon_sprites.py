@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download Pokemon official artwork to use as agent avatars (e.g. on Gravatar).
+"""Download Pokemon official artwork to use as agent avatars (account profile pictures).
 
 The artwork belongs to Nintendo / Game Freak / The Pokemon Company. This script is for
 personal avatar use only. Do not commit the images or redistribute them in a repo; the

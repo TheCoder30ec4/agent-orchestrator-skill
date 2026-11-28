@@ -25,6 +25,19 @@ Full details, manual commands and auto-update are in §6. Sections below use the
 
 ---
 
+## Cost: model routing and usage budget (dev plugin)
+
+- **Manager on Opus.** Run `/model opus` for the whole run. The skill's `model: opus` only covers a turn started with the slash command.
+- **Cheapest capable model per task.** Haiku for well-specified code, tests and docs; Sonnet to judge each task and for tricky code; Opus for architecture and security. A task that fails twice moves up one tier.
+- **Skills per agent.** Up to 3 are preloaded; installing a new one needs your yes. Code-writing agents also carry [ponycave](https://github.com/TheCoder30ec4/ponycave-skill).
+- **Session budget.** Sized tasks (`S`, `M`, `L`) are split into what fits now and what waits for later sessions.
+
+```bash
+python3 install.py statusline   # records your 5-hour usage so plans can use it
+```
+
+The status line is a terminal feature, and has not been verified in the VS Code panel. Without a reading, give the percentage left from `/usage`. Costs are estimates, not enforced limits.
+
 ## 1. What it does
 
 | You get | How |
@@ -294,11 +307,11 @@ $ORCH pr status --all
 
 Each agent commits as `<Pokemon> <agent> agent` (for example `Pikachu reviewer agent`) with your own email plus-addressed (`you+api@example.com`, from `git config user.email`), so mail stays deliverable and each agent is a distinct author. Run `$ORCH git identity [AGENT]` to see the name, email and `commit_flags`; `task start` prints them too, and the orchestrator passes them to each agent. Commits use conventional messages plus an `Orch-Task` trailer and no Claude co-author trailer.
 
-GitHub links a commit to an account by email. Plus addresses are not linked unless you add them to your account, so the commit shows the agent's name with a default avatar. For a real avatar per agent, register each plus address at Gravatar (it arrives in the same inbox) and upload an image, or set `git.agent_emails` to GitHub noreply addresses, or use a bot account. With `git.agent_email_mode: "same"` every agent appears as your own account. Squash merges keep agent credit through `Co-authored-by` trailers; `merge_method: rebase` keeps the authors on main. Set `git.agent_identity: false` to switch this off.
+GitHub links a commit to an account by email. Plus addresses are not linked unless you add them to your account, so the commit shows the agent's name with a default avatar. For an agent to have its own avatar, set `git.agent_emails` to an address of a separate account (for example a bot account). With `git.agent_email_mode: "same"` every agent appears as your own account. Squash merges keep agent credit through `Co-authored-by` trailers; `merge_method: rebase` keeps the authors on main. Set `git.agent_identity: false` to switch this off.
 
-**Pokemon names.** The Pokemon comes from the agent's role (`reviewer` Pikachu, `backend` Machamp, `architect` Alakazam, and so on); agents with no mapped role get a stable pick from a pool, never the same one as a teammate. Override per agent with `git.agent_pokemon` (`{"api": "Gengar"}`), or change the template with `git.agent_name_format` (`{pokemon}`, `{owner}`, `{agent}`). `git identity` also prints `pokemon` and `dex`.
+**Pokemon names.** They show in the team tree, the status table and each agent's label (with or without the repo flow); commits use them only with the repo flow. The Pokemon comes from the agent's role (`reviewer` Pikachu, `backend` Machamp, `architect` Alakazam, and so on); agents with no mapped role get a stable pick from a pool, never the same one as a teammate. Override per agent with `git.agent_pokemon` (`{"api": "Gengar"}`), or change the template with `git.agent_name_format` (`{pokemon}`, `{owner}`, `{agent}`). `git identity` also prints `pokemon` and `dex`.
 
-**Avatars.** `python3 scripts/fetch_pokemon_sprites.py --all` downloads the official artwork to `~/.claude/orchestrator/avatars/<pokemon>.png` (`--pokemon NAME...` for a few, `--dry-run` to print URLs). Then, for each agent, register its `you+agent@...` address at Gravatar (the confirmation arrives in your normal inbox) and upload the matching image. The artwork is third-party copyrighted material owned by Nintendo / Game Freak, so it is for personal avatar use only and is kept out of this repo on purpose: the script refuses a destination inside the checkout, and the project ships names only, never images.
+**Avatar images.** `python3 scripts/fetch_pokemon_sprites.py --all` downloads the official artwork to `~/.claude/orchestrator/avatars/<pokemon>.png` (`--pokemon NAME...` for a few, `--dry-run` to print URLs). Nothing displays or uploads these files for you: upload one yourself as the profile picture of whichever account an agent commits as. Registering plus addresses at Gravatar is not documented by GitHub to change commit avatars, so don't rely on it. The artwork is owned by Nintendo / Game Freak, so it is for personal avatar use only and is kept out of this repo: the script refuses a destination inside the checkout.
 
 A Bash guard blocks force-push, pushes to the base branch and raw `gh pr merge`. It is a seatbelt; the real enforcement is the GitHub ruleset and environment reviewers.
 

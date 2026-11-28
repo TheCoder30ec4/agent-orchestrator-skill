@@ -24,7 +24,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-VERSION = "2.3.1"
+VERSION = "2.4.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
@@ -57,6 +57,15 @@ PERMISSION_MODES = {"default", "manual", "acceptEdits", "auto", "dontAsk",
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 COLORS = {"red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"}
 MEMORY = {"user", "project", "local"}
+MODEL_LADDER = ["haiku", "sonnet", "opus"]  # cheapest first; retries climb it
+TASK_MODELS = MODEL_LADDER + ["fable"]      # aliases the Agent tool's `model` accepts
+SIZES = ("S", "M", "L")
+DISCIPLINES = ("ponycave",)                 # templates/<name>.md appended to an agent's prompt
+# Costs are % of the 5-hour usage window. Guesses until 3 measured samples exist per model+size.
+BUDGET = {"size_pct": {"S": 3, "M": 8, "L": 18},
+          "model_factor": {"haiku": 0.2, "sonnet": 1, "opus": 2.5, "fable": 4},
+          "reserve_pct": 15,      # kept free for the manager and the final review
+          "stale_minutes": 30}
 FM_KEYS = {"name", "description", "tools", "disallowedTools", "model", "permissionMode",
            "maxTurns", "skills", "mcpServers", "hooks", "memory", "background", "effort",
            "isolation", "color", "initialPrompt", "omitClaudeMd", "autoCompactWindow",
@@ -263,6 +272,9 @@ def dump_frontmatter(fm):
             out.append(f"{k}: {'true' if v else 'false'}")
         elif isinstance(v, int):
             out.append(f"{k}: {v}")
+        elif isinstance(v, list) and k == "skills":
+            out.append(f"{k}:")
+            out += [f"  - {json.dumps(str(x))}" for x in v]
         elif isinstance(v, list):
             out.append(f"{k}: {json.dumps(', '.join(map(str, v)))}")
         else:
@@ -342,11 +354,15 @@ def validate_spec(spec, cfg):
         v = spec.get(key)
         if not isinstance(v, list) or not v:
             errs.append(f"spec '{key}' must be a non-empty list")
-    for key in ("expertise", "inputs", "depends_on", "owns", "must_not_modify", "constraints"):
+    for key in ("expertise", "inputs", "depends_on", "owns", "must_not_modify", "constraints", "skills"):
         if key in spec and not isinstance(spec[key], list):
             errs.append(f"spec '{key}' must be a list")
     if errs:
         return errs, warns
+    if spec.get("discipline") not in (None, *DISCIPLINES):
+        errs.append(f"discipline {spec['discipline']!r} unknown (known: {', '.join(DISCIPLINES)}, or null)")
+    if len(spec.get("skills") or []) > 3:
+        warns.append("more than 3 preloaded skills: each one is loaded in full and costs tokens")
     base = spec["name"]
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", base):
         errs.append(f"agent name {base!r}: lowercase letters, digits, hyphens (max 41)")
@@ -446,6 +462,12 @@ def render_agent(ctx, spec, name, scope, rid, children=None, names=None):
         validation=bullets(spec["validation"]),
         lead=lead,
     )
+    if spec.get("discipline"):
+        text = (SKILL_DIR / "templates" / f"{spec['discipline']}.md").read_text()
+        text = re.sub(r"\A<!--.*?-->\s*", "", text, flags=re.S)  # attribution stays in the file only
+        body += (f"\n## Coding discipline ({spec['discipline']})\n\n"
+                 "The ORCH_REPORT block stays complete, valid JSON: the terse style never applies "
+                 "inside it.\n\n" + text)
     return dump_frontmatter(fm) + "\n" + body
 
 
@@ -602,6 +624,10 @@ def analyze_plan(tasks, agent_owns, cfg):
             if nt in titles:
                 errs.append(f"{tid}: duplicate of task {titles[nt]} ({t['title']!r})")
             titles[nt] = tid
+        if t.get("model") not in (None, *TASK_MODELS):
+            errs.append(f"{tid}: model must be one of {', '.join(TASK_MODELS)}")
+        if t.get("size") not in (None, *SIZES):
+            errs.append(f"{tid}: size must be one of {', '.join(SIZES)}")
         agent = t.get("agent")
         if agent != "orchestrator" and agent not in agent_owns:
             errs.append(f"{tid}: agent {agent!r} is not in the team (or use 'orchestrator')")
@@ -654,7 +680,15 @@ def analyze_plan(tasks, agent_owns, cfg):
     return {"errors": errs, "warnings": warns, "waves": waves, "critical_path": cp}
 
 
-def render_tree(agents, title="Orchestrator (main session)"):
+def poke_names(ctx, agents, run=None):
+    """{agent: Pokemon} for display; the same names the commit identities use. {} when turned off."""
+    cfg = git_cfg(ctx, run or {})
+    if not cfg.get("agent_identity", True):
+        return {}
+    return {k: v[0] for k, v in team_pokemon(cfg, agents).items()}
+
+
+def render_tree(agents, title="Orchestrator (main session)", pokes=None):
     """Visual team tree. `parent` = real nested delegation; `group` = label only."""
     lines = [title]
     kids = {}
@@ -663,7 +697,8 @@ def render_tree(agents, title="Orchestrator (main session)"):
 
     def label(a):
         extra = f" — {a.get('role')}" if a.get("role") else ""
-        return f"{a['name']}{extra}"
+        poke = (pokes or {}).get(a["name"])
+        return f"{a['name']}{extra}" + (f" · {poke}" if poke else "")
 
     def walk(nodes, prefix, grouped=False):
         groups, order = {}, []
@@ -693,13 +728,150 @@ def render_tree(agents, title="Orchestrator (main session)"):
     return "\n".join(lines)
 
 
-def plan_summary(plan, analysis):
-    out = [render_tree(plan["team"]["agents"]), ""]
+def plan_summary(plan, analysis, pokes=None):
+    out = [render_tree(plan["team"]["agents"], pokes=pokes), ""]
     for i, w in enumerate(analysis["waves"], 1):
         out.append(f"Wave {i}: " + ", ".join(w) + ("  (parallel)" if len(w) > 1 else ""))
     if analysis["critical_path"]:
         out.append("Critical path: " + " -> ".join(analysis["critical_path"]))
     return "\n".join(out)
+
+
+# --------------------------------------------------------------- usage budget
+
+def budget_cfg(ctx):
+    return {**BUDGET, **(ctx.cfg.get("budget") or {})}
+
+
+def task_model(task, agents):
+    """Planned model of a task: its own `model`, else its agent's. The orchestrator is the manager (opus)."""
+    if task.get("agent") == "orchestrator":
+        return task.get("model") or "opus"
+    return task.get("model") or next((x.get("model") for x in agents if x["name"] == task["agent"]), None)
+
+
+def attempt_model(model, attempt):
+    """Attempts 1-2 use the planned model; from attempt 3 go one tier up."""
+    if attempt >= 3 and model in MODEL_LADDER:
+        return MODEL_LADDER[min(MODEL_LADDER.index(model) + 1, len(MODEL_LADDER) - 1)]
+    return model
+
+
+def estimate_pct(ctx, model, size):
+    b = budget_cfg(ctx)
+    seen = (read_json(ctx.user_orch / "cost_history.json", {}) or {}).get(f"{model}:{size}", [])
+    if len(seen) >= 3:
+        return sum(seen) / len(seen)
+    # inherit / unknown model: assume the most common expensive case (opus)
+    return b["size_pct"][size] * b["model_factor"].get(model, b["model_factor"]["opus"])
+
+
+def usage_now(ctx, left=None):
+    """(used % of the 5-hour window or None if unknown, resets_at or None, source or reason)."""
+    if left is not None:
+        if not 0 <= left <= 100:
+            raise OrchError("--left is a percentage: 0 to 100")
+        return 100.0 - left, None, "--left"
+    d = read_json(ctx.user_orch / "limits.json", {}) or {}
+    w = d.get("five_hour") or {}
+    used, reset = w.get("used_percentage"), w.get("resets_at")
+    if used is None:
+        return None, None, "no usage data"
+    if reset and reset <= time.time():
+        return None, None, "the window has reset since the last reading"
+    if time.time() - d.get("ts", 0) > 60 * budget_cfg(ctx)["stale_minutes"]:
+        return None, reset, "usage data is stale"
+    return float(used), reset, "status line"
+
+
+def clock(ts):
+    return time.strftime("%H:%M", time.localtime(ts)) if ts else None
+
+
+def pack_sessions(order, deps, cost, first, full):
+    """order is topological. Each task lands in the earliest session with room that is not
+    before any of its dependencies'. Every cost must be <= full."""
+    sessions, room, where = [[]], [first], {}
+    for tid in order:
+        i = max([where[d] for d in deps.get(tid, []) if d in where] or [0])
+        while True:
+            if i == len(sessions):
+                sessions.append([])
+                room.append(full)
+            if cost[tid] <= room[i]:
+                break
+            i += 1
+        sessions[i].append(tid)
+        room[i] -= cost[tid]
+        where[tid] = i
+    return sessions
+
+
+def plan_budget(ctx, tasks, agents, waves, left=None):
+    """Split the unfinished tasks into usage sessions. None when no task declares a size."""
+    by = {t["id"]: t for t in tasks if t.get("status") not in ("done", "skipped")}
+    if not any(t.get("size") for t in by.values()):
+        return None
+    full = 100 - budget_cfg(ctx)["reserve_pct"]
+    used, reset, source = usage_now(ctx, left)
+    first = full if used is None else max(0, full - used)
+    order = [tid for wave in waves for tid in wave if tid in by]
+    cost = {tid: estimate_pct(ctx, task_model(by[tid], agents), by[tid].get("size") or "M") for tid in order}
+    errs = [f"{tid}: needs ≈{c:.0f}% of a window but a session holds {full:.0f}%: split it"
+            for tid, c in cost.items() if c > full]
+    warns = [f"{tid}: no size, assumed M" for tid in order if not by[tid].get("size")]
+    if used is None:
+        warns.append(f"usage unknown ({source}): assumed a fresh window. Ask the user for the "
+                     "percentage left (/usage) and pass --left")
+    week = ((read_json(ctx.user_orch / "limits.json", {}) or {}).get("seven_day") or {}).get("used_percentage")
+    if week is not None and week > 90:
+        warns.append(f"weekly limit is {week:.0f}% used")
+    lines = []
+    if not errs:
+        deps = {tid: by[tid].get("depends_on", []) for tid in order}
+        for i, ids in enumerate(pack_sessions(order, deps, cost, first, full)):
+            when = "now" if i == 0 else (f"after {clock(reset)}" if i == 1 and reset else "after a reset")
+            lines.append(f"Session {i + 1} ({when}): " + (f"{', '.join(ids)}  ≈{sum(cost[x] for x in ids):.0f}%"
+                                                          if ids else "nothing fits"))
+    return {"errors": errs, "warnings": warns, "sessions": lines}
+
+
+def gate_budget(ctx, run, tid, t, left=None):
+    """Refuse to start a sized task that does not fit what is left. Returns the estimate."""
+    b = budget_cfg(ctx)
+    est = estimate_pct(ctx, task_model(t, run["team"]["agents"]), t["size"])
+    used, reset, _ = usage_now(ctx, left)
+    if used is None:
+        return est
+    # the manager's own tasks are what the reserve is for
+    reserve = 0 if t["agent"] == "orchestrator" else b["reserve_pct"]
+    running = sum(x.get("est_pct") or 0 for k, x in run["tasks"].items()
+                  if k != tid and x["status"] == "in_progress")
+    free = 100 - used - reserve - running
+    if est > free:
+        raise OrchError(f"{tid} needs ≈{est:.0f}% of the window but only {max(0, free):.0f}% is free "
+                        f"({reserve}% reserved, {running:.0f}% in progress). Leave it for the next session"
+                        + (f" (resets {clock(reset)})" if reset else "") + ", or --force")
+    return est
+
+
+def record_cost(ctx, run, tid, t):
+    """Learn what a task really cost from status line readings taken at start and done."""
+    start = t.pop("pct_start", None)
+    d = read_json(ctx.user_orch / "limits.json", {}) or {}
+    w = d.get("five_hour") or {}
+    if not start or not t.get("size") or d.get("ts", 0) <= start["ts"] or w.get("resets_at") != start["resets_at"]:
+        return
+    # ponytail: a wave's tasks share one counter, so split the rise evenly; rough but self-averaging
+    share = next((len(wave) for wave in run["waves"] if tid in wave), 1)
+    delta = (w["used_percentage"] - start["used"]) / share
+    if delta <= 0:
+        return
+    path = ctx.user_orch / "cost_history.json"
+    hist = read_json(path, {}) or {}
+    key = f"{t.get('run_model') or task_model(t, run['team']['agents'])}:{t['size']}"
+    hist[key] = (hist.get(key, []) + [round(delta, 2)])[-20:]
+    write_json(path, hist)
 
 
 # ----------------------------------------------------------------- run state
@@ -738,8 +910,8 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False):
         "tasks": {t["id"]: {
             "title": t["title"], "agent": t["agent"], "depends_on": t.get("depends_on", []),
             "owns": t.get("owns"), "description": t.get("description", ""),
-            "acceptance": t.get("acceptance", []), "status": "pending", "attempts": 0,
-            "history": []} for t in plan["tasks"]},
+            "acceptance": t.get("acceptance", []), "model": t.get("model"), "size": t.get("size"),
+            "status": "pending", "attempts": 0, "history": []} for t in plan["tasks"]},
     }
     if "git" in plan:
         run["git"] = {"config": plan["git"]}
@@ -815,8 +987,10 @@ def status_text(ctx, run, full=False):
     bases = [a["name"] for a in run["team"]["agents"]]
     if any(t["agent"] == "orchestrator" for t in run["tasks"].values()):
         bases.append("orchestrator")
+    pokes = poke_names(ctx, run["team"]["agents"], run)
     for a in run["team"]["agents"]:
-        out.append(f"| {run['names'].get(a['name'], a['name'])} | {a.get('role', '')} | "
+        poke = f"{pokes[a['name']]} · " if a["name"] in pokes else ""
+        out.append(f"| {poke}{run['names'].get(a['name'], a['name'])} | {a.get('role', '')} | "
                    f"{agent_status(run, a['name'])} |")
     if "orchestrator" in bases:
         out.append(f"| orchestrator | integration / validation | {agent_status(run, 'orchestrator')} |")
@@ -1075,7 +1249,8 @@ def cmd_team(ctx, a):
     for w in warns:
         print(f"warning: {w}")
     print()
-    print(render_tree([resolve_spec(ctx, s) for s in specs]))
+    team = [resolve_spec(ctx, s) for s in specs]
+    print(render_tree(team, pokes=poke_names(ctx, team)))
 
 
 def cmd_plan(ctx, a):
@@ -1103,10 +1278,20 @@ def cmd_plan(ctx, a):
         if isinstance(pgit, dict) and {**(ctx.cfg.get("git") or {}), **pgit}.get("enabled") and \
                 not any(s.get("extends") == "reviewer" for s in agents):
             an["warnings"].append("git.enabled but no reviewer in team")
+    if not an["errors"]:
+        budget = plan_budget(ctx, plan["tasks"], agents, an["waves"], a.left)
+        if budget:
+            an["errors"] += budget["errors"]
+            an["warnings"] += budget["warnings"]
+            an["sessions"] = budget["sessions"]
     if a.json:
         out(an, True)
     else:
-        print(plan_summary(plan, an) if not an["errors"] else "PLAN INVALID")
+        print(plan_summary(plan, an, poke_names(ctx, agents, {"git": {"config": pgit or {}}}))
+              if not an["errors"] else "PLAN INVALID")
+        if not an["errors"]:
+            for line in an.get("sessions", []):
+                print(line)
         for e in an["errors"]:
             print(f"error: {e}")
         for w in an["warnings"]:
@@ -1133,7 +1318,8 @@ def cmd_run(ctx, a):
               f"{len(run['team']['agents'])} agents")
         for base, name in run["names"].items():
             print(f"  agent {base:<18} -> subagent_type \"{name}\"")
-        print(plan_summary(run, {"waves": run["waves"], "critical_path": run["critical_path"]}))
+        print(plan_summary(run, {"waves": run["waves"], "critical_path": run["critical_path"]},
+                           poke_names(ctx, run["team"]["agents"], run)))
         for w in warns:
             print(f"warning: {w}")
     elif a.action == "close":
@@ -1187,7 +1373,7 @@ def cmd_task(ctx, a):
             if d not in run["tasks"]:
                 raise OrchError(f"unknown dependency {d}")
         run["tasks"][a.id] = new_task(a.title, a.agent, a.depends_on, a.owns, a.description,
-                                      a.acceptance, git_on(ctx, run))
+                                      a.acceptance, git_on(ctx, run), a.model, a.size)
         run["tasks"][a.id]["history"].append({"ts": now(), "event": "added"})
         run["order"].append(a.id)
         ctx.save_run(run)
@@ -1209,6 +1395,12 @@ def cmd_task(ctx, a):
             raise OrchError(f"{a.id} waits on unfinished dependencies: {', '.join(pend)}")
         if t["attempts"] >= limit:
             raise OrchError(f"{a.id} reached max attempts ({limit}); escalate to the user")
+        if t.get("size"):
+            if not a.force:
+                t["est_pct"] = gate_budget(ctx, run, a.id, t, a.left)
+            used, reset, source = usage_now(ctx, a.left)
+            if source == "status line":
+                t["pct_start"] = {"used": used, "resets_at": reset, "ts": time.time()}
         t.update(status="in_progress", started=now())
         t["attempts"] += 1
         t["history"].append({"ts": now(), "event": f"start (attempt {t['attempts']})"})
@@ -1217,6 +1409,13 @@ def cmd_task(ctx, a):
         name = run["names"].get(t["agent"])
         if name:
             msg += f" — delegate with subagent_type \"{name}\""
+        poke = poke_names(ctx, run["team"]["agents"], run).get(t["agent"])
+        if poke:
+            msg += f"\nagent label: {poke} (start the Agent call's `description` with it)"
+        model = attempt_model(task_model(t, run["team"]["agents"]), t["attempts"])
+        t["run_model"] = model
+        if t["agent"] != "orchestrator" and model in TASK_MODELS:
+            msg += f"\nmodel: {model} (pass it as the Agent call's `model`)"
         if git_on(ctx, run) and t["agent"] != "orchestrator":
             cfg = git_cfg(ctx, run)
             if not t.get("branch"):
@@ -1249,6 +1448,7 @@ def cmd_task(ctx, a):
             raise OrchError("task done needs --report FILE|- (the agent's ORCH_REPORT) or --no-report")
         if git_on(ctx, run) and t.get("pr") and t["pr"].get("state") != "merged":
             warns.append(f"PR #{t['pr']['number']} is {t['pr']['state']}, not merged")
+        record_cost(ctx, run, a.id, t)
         t.update(status="done", finished=now())
         t["history"].append({"ts": now(), "event": "done", "note": a.note or ""})
         record_history(ctx, run, t["agent"], a.id, "done")
@@ -1512,6 +1712,21 @@ def fallback_identity(ctx, rid, run, p):
     cache[aid] = found
     write_json(cache_path, cache)
     return found
+
+
+def hook_statusline(ctx, p):
+    """Status line command: keep the last usage-limit reading for the planner, print a short line."""
+    rl = p.get("rate_limits") or {}
+    data = {k: rl[k] for k in ("five_hour", "seven_day")
+            if isinstance(rl.get(k), dict) and rl[k].get("used_percentage") is not None}
+    if data:
+        write_json(ctx.user_orch / "limits.json", {"ts": time.time(), **data})
+    parts = [(p.get("model") or {}).get("display_name")]
+    for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
+        if key in data:
+            reset = clock(data[key].get("resets_at")) if key == "five_hour" else None
+            parts.append(f"{label} {data[key]['used_percentage']:.0f}% used" + (f", resets {reset}" if reset else ""))
+    print(" · ".join(x for x in parts if x))
 
 
 def hook_subagent(ctx, p):
@@ -2275,8 +2490,9 @@ def cmd_git_health(ctx, a):
     return 0 if healthy else 3
 
 
-def new_task(title, agent, depends_on, owns, description, acceptance, git):
+def new_task(title, agent, depends_on, owns, description, acceptance, git, model=None, size=None):
     t = {"title": title, "agent": agent, "depends_on": depends_on, "owns": owns or None,
+         "model": model, "size": size,
          "description": description or "", "acceptance": acceptance, "status": "pending",
          "attempts": 0, "history": []}
     if git:
@@ -3034,6 +3250,7 @@ def build_parser():
     s.add_argument("--check", dest="file", help="plan markdown (orch-plan block) or JSON; - for stdin")
     s.add_argument("--run", help="render an existing run's plan instead")
     s.add_argument("--mermaid", action="store_true")
+    s.add_argument("--left", type=float, help="percent of the 5-hour window left (from /usage)")
     s.add_argument("--json", action="store_true")
 
     s = sub.add_parser("run", help="run lifecycle: init|close|list|activate")
@@ -3061,6 +3278,9 @@ def build_parser():
     s.add_argument("--owns", nargs="*", default=[])
     s.add_argument("--acceptance", nargs="*", default=[])
     s.add_argument("--description")
+    s.add_argument("--model", choices=TASK_MODELS, help="add: model for this task")
+    s.add_argument("--size", choices=SIZES, help="add: expected token cost")
+    s.add_argument("--left", type=float, help="start: percent of the 5-hour window left")
 
     s = sub.add_parser("status", help="execution report for a run")
     s.add_argument("--run")
@@ -3111,7 +3331,7 @@ def build_parser():
     s.add_argument("--yes", action="store_true")
 
     s = sub.add_parser("hook", help="(internal) Claude Code hook entrypoints")
-    s.add_argument("event", choices=["prompt", "session", "pretool", "subagent"])
+    s.add_argument("event", choices=["prompt", "session", "pretool", "subagent", "statusline"])
     return ap
 
 

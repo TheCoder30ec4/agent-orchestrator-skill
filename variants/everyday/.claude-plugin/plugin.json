@@ -1,6 +1,6 @@
 {
   "name": "agent-orchestrator-everyday",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "description": "Plain-language helper for everyday work: slide decks, web pages, documents, research and simple automation. Plans a small team of specialist agents, checks the result, and saves files in an outputs folder. No technical setup needed.",
   "keywords": [
     "presentations",

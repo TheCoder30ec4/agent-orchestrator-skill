@@ -5,6 +5,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-11-28
+
+### Added
+- Task `model` and `size` fields. `task start` prints the model for the Agent call and goes one tier up from the third attempt.
+- Budget planning: `plan --check` splits sized tasks into usage sessions, and `task start` refuses a task that does not fit (`--left`, `--force`). `python3 install.py statusline` records the usage limit for it; measured task costs replace the initial guesses.
+- `judge` role (read-only, Sonnet) that verifies each task.
+- Agent Pokemon names show in the team tree, the status table and `task start`, not only in commits.
+- [ponycave](https://github.com/TheCoder30ec4/ponycave-skill) (MIT) built into the prompt of code-writing seed roles; `"discipline": null` turns it off.
+
+### Changed
+- Cheaper dev defaults: implementer roles run on Haiku, the reviewer on Sonnet; the manager is asked to run on Opus (`model: opus` in the skill).
+- The skill picks up to 3 skills per agent and asks before installing any.
+
+### Fixed
+- Docs no longer claim that registering plus addresses at Gravatar gives GitHub commit avatars.
+- An agent spec's `skills` list was written as one comma-joined string; it is now a YAML list.
+
 ## [2.3.1] - 2026-11-14
 
 ### Fixed
@@ -108,5 +125,6 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...v2.4.0
 [1.0.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/releases/tag/v1.0.0

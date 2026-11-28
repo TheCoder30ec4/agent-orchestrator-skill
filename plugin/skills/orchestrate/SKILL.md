@@ -12,6 +12,7 @@ description: >
   pipelines; when the user asks for agents, a team, delegation, or parallel work; or to resume an
   interrupted orchestration run. Not for one-file edits or quick questions.
 argument-hint: "[task description | resume | status]"
+model: opus
 ---
 
 # Orchestrate: design the right team for each task
@@ -37,6 +38,26 @@ Reference files (read when needed):
 6. **No unauthorized side effects.** No deploys, pushes, publishing, paid external calls or destructive commands without explicit user approval.
 7. **Never modify the orchestration system** (this skill, its scripts and config, user settings) without explicit user approval. A hook enforces this.
 8. Respect the limits in config: `max_agents`, `max_parallel`, `max_depth`, `max_retries`. Shown by `ORCH env`.
+
+## Manager, models, skills and budget
+**You are the manager and should run on Opus.** If your model is not Opus, say so once and suggest `/model opus` (the `model: opus` frontmatter only covers a turn started by typing the slash command). The manager's context is the most expensive one, so keep it lean: delegate the reading of diffs to a judge, and read verdicts, not files.
+
+**Pick the cheapest model that can do each task** and put it on the task as `model`:
+
+| Task | model |
+|---|---|
+| Well-specified coding, tests, docs, config | `haiku` |
+| Judging a finished task; tricky or loosely specified coding | `sonnet` |
+| Architecture, contracts, security, hard debugging | `opus` |
+
+Haiku only works from a precise task: exact files, contracts and acceptance commands. Keep its prompt small (its price rises steeply above 100K tokens).
+
+**Skills per agent.** When planning, pick at most 3 skills that fit each agent's job from the skills available to you and put them in the spec's `skills` (they are preloaded in full, so only relevant ones). If none fits, search with the `find-skills` skill, and **ask the user before installing** anything. Code-writing seed roles already carry the `ponycave` discipline (`"discipline": null` turns it off).
+
+**Fit the work to the usage window.** Give every task a `size` (`S` small edit, `M` one component, `L` a large component). Split anything bigger than `L`.
+- `ORCH plan --check` then prints which tasks fit this session and which wait for later ones. Show that split in the plan.
+- If it reports usage unknown or stale, ask the user for the percentage left (from `/usage`) and pass `--left <pct>` to `plan --check` and `task start`.
+- Run only this session's tasks. When `task start` says a task does not fit, stop: report what is done and what is left. Do not use `--force` unless the user says so. The user resumes in a later session.
 
 ## Step 0: Orient (every invocation)
 - If `$ARGUMENTS` is `status` or `resume`, or the SessionStart hook reported an unfinished run, go to **Resume**.
@@ -102,7 +123,9 @@ Each spec must state:
 - What it receives (`inputs`) and must return (`outputs`).
 - How its output is validated (`validation`) and its `constraints`.
 - Its tools: least privilege. Reviewers get no Write. Researchers get WebSearch/WebFetch.
-- Its model: `haiku` for mechanical work, `sonnet` for implementation, `opus` for architecture, security, hard reasoning or analysis. Use `inherit` to follow the session.
+- Its model and skills: see **Manager, models, skills and budget**. A task's `model` overrides its agent's. Avoid `inherit`: it follows the Opus manager.
+- A `judge` agent (`extends: judge`, read-only) whenever the team writes code.
+- `maxTurns` when a task could run away: it is the only hard limit on an agent's spend.
 - `parent`: only for **real** nested delegation, where that agent itself spawns sub-agents. Allowed only if nesting depth is available, and capped by `max_depth`. `group` is a visual label only. Prefer a flat team: the orchestrator delegates directly.
 
 Keep names short and kebab-case (`api`, `ui`, `schema`). They become `orch-<run>-<name>`.
@@ -112,8 +135,8 @@ Present a plan containing:
 1. Objectives and assumptions.
 2. Architecture and contracts.
 3. The team tree (`ORCH plan --check` prints it) with each agent's responsibility.
-4. Task table: id, title, owner, dependencies, acceptance.
-5. Waves and critical path.
+4. Task table: id, title, owner, model, size, dependencies, acceptance.
+5. Waves, critical path and the session split.
 6. Validation strategy.
 7. A machine-readable block:
 
@@ -136,11 +159,11 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
 1. `ORCH run init --from-plan <plan file>`. This validates the plan, writes the native agent files into `.claude/agents/`, registers them, creates persistent state and prints each agent's `subagent_type`.
 2. For each wave, in order, until every task is done:
    - Run `ORCH task start <id>` for every task in the wave. It refuses tasks that are already done, blocked, or over the retry limit. (v2: it also records the task's branch.)
-   - **Launch all of the wave's agents in a single message** (several Agent tool calls) so they run in parallel. Use `subagent_type: "<orch-run-name>"`. Each prompt follows the delegation template in protocol.md: task id, context, contract paths, exact acceptance criteria, ownership reminder, and "end with ORCH_REPORT".
+   - **Launch all of the wave's agents in a single message** (several Agent tool calls) so they run in parallel. Use `subagent_type: "<orch-run-name>"` and pass the `model` that `task start` printed (retries escalate it). Start each Agent call's `description` with the `agent label` it printed (for example `Machamp: build the API`) so the user can see who is working. Each prompt follows the delegation template in protocol.md: task id, context, contract paths, exact acceptance criteria, ownership reminder, and "end with ORCH_REPORT".
    - Wait for every result. Do not start a dependent task early.
    - For each result:
      - Extract the ORCH_REPORT block.
-     - **Verify it**: the files exist, tests and acceptance checks pass when you run them, and the changes are inside ownership (`git diff --name-only` if it is a git repo).
+     - **Verify it**: delegate to the `judge` (pass it the task, acceptance criteria and changed files). On PASS, run the acceptance commands yourself and check ownership (`git diff --name-only` if it is a git repo); do not read the diff. On FAIL, `task fail`, then retry with the judge's feedback. Without a judge, verify it yourself. (v2: the PR reviewer is the judge.)
      - v2: run the PR loop below before recording the task.
      - Then record it: `ORCH task done <id> --report - <<'EOF' … EOF`, or `ORCH task fail <id> --reason "..."`.
    - Act on `issues`. Route a cross-boundary change request to the owner with `ORCH task add <id> --title ... --agent <owner> --depends-on ...`, then delegate it.
@@ -150,6 +173,7 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
    - Never mark a failed task done.
 4. **Agent not found.** Claude Code picks up new agent files asynchronously, so spawns right after `run init` often return "Agent type … not found".
    - Don't wait. Delegate the same task immediately to `subagent_type: "general-purpose"`, with a prompt that starts with the exact output of `ORCH agent prompt <name>`, followed by the task message.
+   - Pass `model` on that call too, or it silently runs on your own model. Skills are not preloaded this way: tell the agent to load each of its `skills` with the Skill tool first.
    - The `<agent-definition name="…">` header lets the ownership hook recognise the agent, so its boundaries are still enforced.
    - Try the native `subagent_type` again for later waves. It usually loads within a few minutes.
 5. **Isolation:** if the repository is git-backed and a task is risky or experimental, pass `isolation: "worktree"` on the Agent call and merge its branch only after validation.
@@ -171,7 +195,7 @@ Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge
 8. `ORCH pr merge T` (main session only). It exits 3 if the gate is not met. If `git.auto_merge` is false it needs `--yes`, which means the user approved this merge. Use `--dry-run` to preview.
 9. `ORCH task done T --report -`. Merging does not mark the task done.
 
-**Agent identity.** Commits are authored as `<Pokemon> <agent> agent` with the user's own email plus-addressed (`local+agent@domain`; `git.agent_email_mode: same` uses the exact email). GitHub shows an avatar only for an email linked to an account or a Gravatar: to get real avatars, set `git.agent_emails` to Gravatar-registered or GitHub noreply addresses, or use a bot account. Squash merges keep agent credit through `Co-authored-by` trailers (or set `merge_method` to `rebase` to keep authors on base).
+**Agent identity.** Commits are authored as `<Pokemon> <agent> agent` with the user's own email plus-addressed (`local+agent@domain`; `git.agent_email_mode: same` uses the exact email). GitHub links a commit to an account by email, so plus addresses show a default avatar. For an agent to have its own avatar, set `git.agent_emails` to an address of a separate account (for example a bot account). Squash merges keep agent credit through `Co-authored-by` trailers (or set `merge_method` to `rebase` to keep authors on base).
 
 ## Main health (v2)
 Run `ORCH git health` after each merge and before `run close`. Exit 0 is healthy; exit 3 is unhealthy (failing CI on base, or blocking code-scanning, Dependabot or secret alerts). If unhealthy, run `ORCH git health --create-tasks` to add `main-guardian` tasks (add a `main-guardian` agent first with `team create` if none exists). Those tasks go through the same PR loop. Do not close the run while base is unhealthy unless the user accepts that.
@@ -180,7 +204,7 @@ Run `ORCH git health` after each merge and before `run close`. Exit 0 is healthy
 A merge to base starts the generated deploy workflows. Each one waits in GitHub for an environment reviewer, the human. Tell the user a deploy is waiting; **never approve it, never trigger it, never set secrets**. There is no deploy command in the CLI. After approval, check the smoke test result and report it.
 
 ## Integration and validation
-- Run the orchestrator-owned integration task yourself: build, full test suite, end-to-end checks against the acceptance criteria. Anything that would deploy or touch external services needs approval first.
+- Run the orchestrator-owned integration task yourself: build, full test suite, end-to-end checks against the acceptance criteria. Then review the combined diff once, as the Opus manager. Anything that would deploy or touch external services needs approval first.
 - Route each fix to the owning agent as a new task. Do not patch other owners' areas silently. Small glue changes in files you own are fine.
 - v2: run `ORCH git health` first; report its result.
 - Finish with `ORCH status --full` (writes `report.md`), then `ORCH run close`. That removes the run's temporary agents.

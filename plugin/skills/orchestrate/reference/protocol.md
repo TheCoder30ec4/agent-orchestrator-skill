@@ -13,7 +13,9 @@
   "expertise": ["..."],
   "tools": ["Read", "Grep", "Glob", "Write", "Edit", "Bash"],   // least privilege; omit = inherit all
   "disallowedTools": ["WebFetch"],
-  "model": "sonnet",                   // sonnet | opus | haiku | fable | inherit | claude-* id
+  "model": "haiku",                    // sonnet | opus | haiku | fable | inherit | claude-* id
+  "skills": ["hallmark"],              // preloaded in full; at most 3
+  "discipline": "ponycave",            // appends templates/ponycave.md to the prompt; null = off
   "permissionMode": "acceptEdits",     // optional; bypassPermissions blocked unless config allows
   "maxTurns": 60, "effort": "high", "isolation": "worktree", "color": "blue",
   "inputs": ["contracts/openapi.yaml"],
@@ -42,12 +44,15 @@ The factory never overwrites a file it did not generate. To regenerate one of it
 ```json
 {"id": "T3", "title": "Implement task CRUD API", "agent": "api",
  "depends_on": ["T1"], "owns": ["backend/app/tasks/**"],
- "description": "what to do, precisely", "acceptance": ["pytest -q backend passes"], "weight": 2}
+ "description": "what to do, precisely", "acceptance": ["pytest -q backend passes"], "weight": 2,
+ "model": "haiku", "size": "M"}
 ```
 
 - `agent` is a team member's name, or `orchestrator` for work you do yourself (integration, final checks).
 - `owns` narrows the agent's ownership for this task. Leave it out to use the agent's.
 - `weight` is used for the critical path.
+- `model` (`haiku`, `sonnet`, `opus`, `fable`) overrides the agent's model. `task start` prints the model for the Agent call; from the third attempt it is one tier higher.
+- `size` (`S`, `M`, `L`) is the expected usage cost and turns on budget planning.
 
 ## Plan block
 
@@ -109,6 +114,18 @@ Pass the report to `ORCH task done <id> --report -`. It checks:
 
 Warnings mean you must look before you accept the work.
 
+## Usage budget
+
+Costs are percentages of the 5-hour usage window. The guess is `size_pct[size] × model_factor[model]`; after 3 measured samples for a model and size, their average replaces it. Override the defaults with a `budget` key in `config.json` (each listed sub-key replaces the default):
+
+```json
+{"budget": {"size_pct": {"S": 3, "M": 8, "L": 18},
+            "model_factor": {"haiku": 0.2, "sonnet": 1, "opus": 2.5, "fable": 4},
+            "reserve_pct": 15, "stale_minutes": 30}}
+```
+
+Readings come from the status line (`install.py statusline`), saved to `~/.claude/orchestrator/limits.json`; measurements go to `cost_history.json` beside it. Without a fresh reading, pass `--left <pct>`; with neither, nothing is blocked. These are estimates, not enforced token or time limits.
+
 ## Run state on disk
 
 ```
@@ -131,18 +148,18 @@ Warnings mean you must look before you accept the work.
 |---|---|
 | `env [--json]` | environment and capability report with fallbacks |
 | `init` | create `.claude/orchestrator/` and `.claude/agents/` |
-| `plan --check FILE [--mermaid] [--json]` | validate a plan; tree, waves, critical path |
+| `plan --check FILE [--mermaid] [--json] [--left PCT]` | validate a plan; tree, waves, critical path, session split |
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |
 | `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle |
 | `team create --spec FILE [--run ID]` | add agents to a run mid-flight |
 | `agent create --spec FILE [--scope run\|project\|user] [--force]` | single or batch agent creation |
 | `agent validate [NAME\|PATH...] [--all]` | validate any agent file (generated or hand-written) |
 | `agent list [--json]` / `agent remove NAME` / `agent prompt NAME` / `agent promote NAME --to user [--as N]` | registry ops |
-| `task start\|done\|fail\|retry\|skip ID` / `task add ID --title T --agent A [--depends-on ..]` | task state |
+| `task start\|done\|fail\|retry\|skip ID` / `task add ID --title T --agent A [--depends-on ..] [--model M] [--size S]` | task state; `start [--left PCT] [--force]` refuses a sized task that does not fit |
 | `status [--full] [--json]` | execution report |
 | `stats` | cross-run failures per role, agent lint |
 | `lessons add --tag T "text"` / `lessons list [--tag T]` | reusable lessons |
-| `hook prompt\|session\|pretool\|subagent` | hook entrypoints (stdin JSON from Claude Code) |
+| `hook prompt\|session\|pretool\|subagent\|statusline` | hook and status line entrypoints (stdin JSON from Claude Code) |
 | `git detect [--run ID]` | Inspect repo, gh, protection and security; greenfield or brownfield (read-only, always available) |
 | `git plan [--base B] [--var K=V..] [--write] [--apply --yes]` | Ruleset, repo files and settings commands; dry by default |
 | `git health [--create-tasks]` | Main CI and alerts; exit 3 when unhealthy; creates main-guardian tasks |

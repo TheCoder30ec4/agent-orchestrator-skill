@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
@@ -436,6 +437,121 @@ class PackagingTests(unittest.TestCase):
         self.assertLess(len(fm["description"]), 1536)
         self.assertLess(len(text.splitlines()), 500)
 
+class RoutingAndBudgetTests(Base):
+    def sized(self, *sizes_models):
+        tasks = [dict(t) for t in TASKS]
+        for t, (size, model) in zip(tasks, sizes_models):
+            t.update(size=size, model=model)
+        return tasks
+
+    def limits(self, used, ts=None, resets_in=3600):
+        orch.write_json(self.cfg / "orchestrator" / "limits.json", {
+            "ts": ts or time.time(),
+            "five_hour": {"used_percentage": used, "resets_at": int(time.time()) + resets_in}})
+
+    def test_statusline_records_limits(self):
+        payload = {"cwd": str(self.proj), "model": {"display_name": "Opus"},
+                   "rate_limits": {"five_hour": {"used_percentage": 42.4, "resets_at": 4102444800}}}
+        rc, out, _ = self.cli("hook", "statusline", stdin=json.dumps(payload))
+        self.assertEqual(rc, 0)
+        self.assertIn("5h 42% used", out)
+        saved = json.loads((self.cfg / "orchestrator" / "limits.json").read_text())
+        self.assertEqual(saved["five_hour"]["used_percentage"], 42.4)
+
+    def test_pack_sessions_respects_room_and_dependencies(self):
+        got = orch.pack_sessions(["a", "b", "c", "d"], {"c": ["b"]},
+                                 {"a": 10, "b": 80, "c": 5, "d": 5}, 20, 85)
+        # b does not fit now; c depends on b so it cannot run earlier; d is independent
+        self.assertEqual(got, [["a", "d"], ["b", "c"]])
+
+    def test_plan_check_splits_into_sessions(self):
+        tasks = self.sized(("L", "opus"), ("M", "haiku"), ("M", "haiku"), ("S", None))
+        rc, out, err = self.cli("plan", "--check", self.plan_file(tasks=tasks), "--left", "20")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Session 1 (now): nothing fits", out)  # T1 needs 45%, all else depends on it
+        self.assertIn("Session 2", out)
+
+    def test_plan_rejects_oversized_and_bad_fields(self):
+        orch.write_json(self.proj / ".claude" / "orchestrator" / "config.json",
+                        {"budget": {"size_pct": {"S": 3, "M": 8, "L": 90}}})
+        rc, out, _ = self.cli("plan", "--check", self.plan_file(tasks=self.sized(("L", "opus"))))
+        self.assertEqual(rc, 1)
+        self.assertIn("split it", out)
+        rc, out, _ = self.cli("plan", "--check", self.plan_file(tasks=self.sized(("XL", "gpt"))))
+        self.assertIn("size must be", out)
+        self.assertIn("model must be", out)
+
+    def test_unsized_plan_has_no_budget_output(self):
+        rc, out, _ = self.cli("plan", "--check", self.plan_file(), "--left", "1")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("Session", out)
+        self.init_run()
+        self.assertEqual(self.cli("task", "start", "T1", "--left", "0")[0], 0)
+
+    def test_task_start_gate_and_force(self):
+        self.init_run(tasks=self.sized(("M", "sonnet")))
+        rc, _, err = self.cli("task", "start", "T1", "--left", "20")  # 8% needed, 5% free
+        self.assertEqual(rc, 1)
+        self.assertIn("next session", err)
+        rc, out, err = self.cli("task", "start", "T1", "--left", "20", "--force")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("model: sonnet", out)
+
+    def test_stale_usage_never_blocks(self):
+        self.init_run(tasks=self.sized(("M", "sonnet")))
+        self.limits(99, ts=time.time() - 7200)
+        self.assertEqual(self.cli("task", "start", "T1")[0], 0)
+
+    def test_model_escalates_on_third_attempt(self):
+        self.init_run(tasks=self.sized(("S", "haiku")))
+        seen = []
+        for _ in range(3):
+            rc, out, err = self.cli("task", "start", "T1")
+            self.assertEqual(rc, 0, err)
+            seen.append(out.split("model: ")[1].split()[0])
+            self.cli("task", "fail", "T1", "--reason", "x")
+            self.cli("task", "retry", "T1", "--reason", "x")
+        self.assertEqual(seen, ["haiku", "haiku", "sonnet"])
+
+    def test_measured_cost_replaces_guess(self):
+        ctx = orch.Ctx()
+        self.assertAlmostEqual(orch.estimate_pct(ctx, "haiku", "M"), 1.6)
+        self.init_run(tasks=self.sized(("M", "haiku")))
+        self.limits(10, ts=time.time() - 5)
+        self.cli("task", "start", "T1")
+        w = json.loads((self.cfg / "orchestrator" / "limits.json").read_text())["five_hour"]
+        orch.write_json(self.cfg / "orchestrator" / "limits.json",
+                        {"ts": time.time() + 1, "five_hour": dict(w, used_percentage=14)})
+        self.cli("task", "done", "T1", "--no-report")
+        hist = json.loads((self.cfg / "orchestrator" / "cost_history.json").read_text())
+        self.assertEqual(hist, {"haiku:M": [4.0]})
+
+    def test_pokemon_names_are_visible_without_the_repo_flow(self):
+        out = self.init_run()
+        self.assertIn("Backend Engineer · Machamp", out)
+        self.assertIn("agent label: Alakazam", self.cli("task", "start", "T1")[1])
+        self.assertIn("Machamp · orch-demo-api", self.cli("status")[1])
+        orch.write_json(self.proj / ".claude" / "orchestrator" / "config.json",
+                        {"git": {"agent_identity": False}})
+        self.assertNotIn("Machamp", self.cli("status")[1])
+
+    def test_skills_list_and_discipline_in_agent_file(self):
+        team = [dict(TEAM[1], depends_on=[], skills=["ponytail:ponytail", "hallmark"]),
+                {"name": "judge", "extends": "judge"}]
+        tasks = [{"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"]}]
+        self.init_run(team=team, tasks=tasks)
+        agents = self.proj / ".claude" / "agents"
+        api = (agents / "orch-demo-api.md").read_text()
+        fm, body = orch.parse_frontmatter(api)
+        self.assertEqual(fm["skills"], ["ponytail:ponytail", "hallmark"])
+        self.assertEqual(fm["model"], "haiku")
+        self.assertIn("## Coding discipline (ponycave)", body)
+        self.assertNotIn("MIT License", body)
+        judge = (agents / "orch-demo-judge.md").read_text()
+        self.assertNotIn("ponycave", judge)
+        self.assertNotIn("Write", orch.parse_frontmatter(judge)[0]["tools"])
+
+
 # ------------------------------------------------------------------ v2 (git / PR / deploy)
 from unittest import mock  # noqa: E402
 
@@ -554,7 +670,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.3.1")
+        self.assertEqual(orch.VERSION, "2.4.0")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()

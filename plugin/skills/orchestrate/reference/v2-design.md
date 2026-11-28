@@ -63,7 +63,7 @@ Add exactly one new top-level key, `git`. No other top-level keys change. Deploy
 | `git.agent_pokemon` | object | `{}` | agent name to Pokemon name; overrides the built-in choice. Plain text, no newlines or `${{`. |
 | `git.agent_owner` | str | `""` | `{owner}`. Empty means `git config user.name`, then `"orch"`. |
 | `git.agent_email_mode` | `plus` or `same` | `"plus"` | `plus`: `<local>+<agent>@<domain>` from `git config user.email`. `same`: every agent uses that exact email. Empty user email falls back to `<agent>@agents.invalid` with a warning. |
-| `git.agent_emails` | object | `{}` | agent name to email; highest priority. Use it for Gravatar or GitHub noreply addresses. |
+| `git.agent_emails` | object | `{}` | agent name to email; highest priority. Use it for addresses of separate accounts. |
 | `git.deploy_requires_approval` | bool, only `true` allowed | `true` | Deploy is always gated by the user. Generated environments always get required reviewers, and `deploy plan --apply` always needs `--yes`. Setting it to `false` is a config error: `plan --check` rejects it, and any v2 command exits 1 with `git.deploy_requires_approval cannot be disabled`. |
 
 **Merge rule (a cli change in `Ctx._config`).** Today a top-level key is replaced as a whole. For dict-valued keys (only `git` for now), merge one level deep instead:
@@ -550,11 +550,11 @@ Name: `agent_name_format` with `{pokemon}`, `{owner}` (`git.agent_owner`, else `
  "warnings": []}
 ```
 
-Avatars: `scripts/fetch_pokemon_sprites.py` (standalone, not part of the plugin) downloads official artwork from the PokeAPI sprites repo to `~/.claude/orchestrator/avatars/<pokemon>.png` (`--all`, `--pokemon`, `--dry-run`; it imports the table from `orch.py` and refuses a destination inside the checkout). To show them on GitHub, register each `you+agent@...` address at Gravatar and upload the matching image. Sprites are third-party copyrighted artwork (Nintendo / Game Freak): personal use only, kept out of the repo on purpose; the plugin ships names, never images.
+Avatars: `scripts/fetch_pokemon_sprites.py` (standalone, not part of the plugin) downloads official artwork from the PokeAPI sprites repo to `~/.claude/orchestrator/avatars/<pokemon>.png` (`--all`, `--pokemon`, `--dry-run`; it imports the table from `orch.py` and refuses a destination inside the checkout). Nothing displays them automatically; upload one as the profile picture of the account an agent commits as. Sprites are third-party copyrighted artwork (Nintendo / Game Freak): personal use only, kept out of the repo on purpose; the plugin ships names, never images.
 
 Agents commit with `git <commit_flags> commit`, using conventional commits plus the `Orch-Task` trailer and no Claude co-author trailer. `task start` prints `commit with: git <flags> commit`. `pr open` adds `identity_warnings` (commit author emails on `<base>..HEAD` other than the task agent's; empty when fine or identity is off). `pr merge` with squash adds `--body` with `Co-authored-by` trailers for the other agents who authored commits on the branch (output key `co_authors`).
 
-**Avatars.** Git sets only a name and email. GitHub links a commit to an account by email, so plus addresses are not linked unless the user adds them to the account: the commit shows the agent's name with a default avatar. A real avatar per agent needs each plus address registered at Gravatar (the same inbox receives them) with an image uploaded. In `same` mode all agents appear as the user's own account.
+**Avatars.** Git sets only a name and email. GitHub links a commit to an account by email, so plus addresses are not linked unless the user adds them to the account: the commit shows the agent's name with a default avatar. A distinct avatar per agent needs a separate account per agent address. In `same` mode all agents appear as the user's own account.
 
 ---
 
