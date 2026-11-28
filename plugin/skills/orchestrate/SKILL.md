@@ -54,10 +54,20 @@ Haiku only works from a precise task: exact files, contracts and acceptance comm
 
 **Skills per agent.** When planning, pick at most 3 skills that fit each agent's job from the skills available to you and put them in the spec's `skills` (they are preloaded in full, so only relevant ones). If none fits, search with the `find-skills` skill, and **ask the user before installing** anything. Code-writing seed roles already carry the `ponycave` discipline (`"discipline": null` turns it off).
 
-**Fit the work to the usage window.** Give every task a `size` (`S` small edit, `M` one component, `L` a large component). Split anything bigger than `L`.
-- `ORCH plan --check` then prints which tasks fit this session and which wait for later ones. Show that split in the plan.
-- If it reports usage unknown or stale, ask the user for the percentage left (from `/usage`) and pass `--left <pct>` to `plan --check` and `task start`.
-- Run only this session's tasks. When `task start` says a task does not fit, stop: report what is done and what is left. Do not use `--force` unless the user says so. The user resumes in a later session.
+## Limits: every run ends
+**Sizing.** Small work (one area, about two files): do it directly with no run, agents or limits, and still check it before you report. More than about 12 tasks: split into milestones, each its own run that ends in something working end to end; the first is a thin end-to-end slice.
+
+**Plan with limits.** Give every task a `size` (`S`, `M`, `L`; split anything bigger) and a `priority`: `must` for the working slice, `should` and `could` for the rest. Override `minutes` where the size default (10, 20, 40) is wrong.
+- `ORCH plan --check` prints the schedule: budget, timebox, due time and what will not fit. **Show it in the plan**; approving the plan approves it.
+- The deadline defaults to the session reset time and the budget to the session % left, both read from `/usage`. If it reports usage unknown, ask the user and pass `--left`. `--hours` sets a different deadline.
+
+**While running.**
+- Put the `due by` time from `task start` in the delegation message. Past the hard stop the agent's edits and commands are blocked.
+- When `task start` cuts tasks, do not fight it: finish what remains, run the wrap-up, report the backlog.
+- **Done means the acceptance criteria and `verify` pass, not "perfect".** Only blockers become tasks (`task add --blocker "why"`: a failed check, real bug or security hole). Everything else: `ORCH backlog add "..."`.
+- Only the user lifts a limit (`run extend`, `--force`). Never ask for it just to keep polishing.
+- Judge only `M`, `L` and `must` tasks; `verify` is enough for the small ones.
+- After each wave, say in one line whether to `/compact` or start a fresh session and resume: your own context is the most expensive part of a long run.
 
 ## Step 0: Orient (every invocation)
 - If `$ARGUMENTS` is `status` or `resume`, or the SessionStart hook reported an unfinished run, go to **Resume**.
@@ -136,8 +146,8 @@ Present a plan containing:
 1. Objectives and assumptions.
 2. Architecture and contracts.
 3. The team tree (`ORCH plan --check` prints it) with each agent's responsibility.
-4. Task table: id, title, owner, model, size, dependencies, acceptance.
-5. Waves, critical path and the session split.
+4. Task table: id, title, owner, model, size, priority, dependencies, acceptance.
+5. Waves, critical path and the schedule from `plan --check` (due times, what will not fit).
 6. Validation strategy.
 7. A machine-readable block:
 
@@ -191,7 +201,7 @@ Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge
 2. **Author**: `git switch -c <branch> <remote>/<base>`, commit with conventional commits plus the trailer `Orch-Task: <run>/<T>`, then `ORCH pr open T` (it pushes and opens the PR; never force-push). Put the commit flags (from `ORCH git identity <agent>` or the `commit with:` line of `task start`) in each author's delegation message; the author commits with `git <commit_flags> commit`, never adds a Claude co-author trailer, and `pr open` returns `identity_warnings` if a commit has another author.
 3. **Reviewer** (a different agent, read-only): reads `gh pr diff`, checks it against the acceptance criteria and contracts, then `ORCH pr review T --verdict approve|changes [--body-file F]`. A `changes` verdict needs actionable comments. Authors cannot review their own PR.
 4. On `changes`, the author fixes and runs `ORCH pr open T` again (it pushes to the same PR and voids the old verdict). Repeat until `approve`.
-5. **Escalation.** `pr review` exits 3 with `escalated: true` once `max_review_rounds` reviews have been posted without approval. Stop and ask the user before any further round.
+5. **Round limit.** `pr review` exits 3 with `escalated: true` at `max_review_rounds` (2). A further `changes` verdict is refused: approve it with the rest in the backlog, or skip the task and tell the user.
 6. **Security gate.** Required checks (`ci`, `codeql`, `orch/review`) must be green; the `security-gate` agent triages code-scanning, Dependabot and secret alerts. Never weaken a check to make it pass.
 7. Poll `ORCH pr status T` (or `--all`) until `gate.ready`. `blocked_by` says what is missing.
 8. `ORCH pr merge T` (main session only). It exits 3 if the gate is not met. If `git.auto_merge` is false it needs `--yes`, which means the user approved this merge. Use `--dry-run` to preview.
@@ -220,6 +230,7 @@ A merge to base starts the generated deploy workflows. Each one waits in GitHub 
 
 ## Resume
 1. `ORCH run list`, then `ORCH status` on the active run, or the one the user names; `ORCH run activate <id>` if needed.
+   - If the deadline has passed, ask the user whether to continue, then `ORCH run extend` (it restores cut tasks).
 2. **Done** tasks are not repeated. `ORCH task start` refuses them.
 3. **In-progress** tasks were interrupted. Inspect what they left on disk.
    - If the work looks complete: `task done` with a report you write from that inspection (say it was reconstructed). It runs the `verify` commands, so unfinished work is refused.

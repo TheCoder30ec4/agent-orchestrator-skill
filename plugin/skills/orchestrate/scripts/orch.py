@@ -10,8 +10,10 @@ Stdlib only. Python 3.8+.  Run `orch.py -h` or `orch.py <cmd> -h`.
 """
 import argparse
 import contextlib
+import datetime
 import fnmatch
 import json
+import math
 import os
 import posixpath
 import re
@@ -27,7 +29,7 @@ import uuid
 import zlib
 from pathlib import Path
 
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
              (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
@@ -81,11 +83,17 @@ VERIFY_TIMEOUT = 600
 DONE_WORDS = ("done", "completed", "complete", "success")
 PLAN_KEYS = {"title", "team", "tasks", "git", "deploy"}
 TASK_KEYS = {"id", "title", "agent", "depends_on", "owns", "description", "acceptance", "weight",
-             "model", "size", "verify"}
+             "model", "size", "verify", "priority", "minutes"}
 SPEC_KEYS = {"name", "extends", "role", "description", "objective", "responsibilities", "expertise",
              "tools", "disallowedTools", "model", "permissionMode", "maxTurns", "skills", "memory",
              "background", "effort", "isolation", "color", "inputs", "outputs", "depends_on", "owns",
              "must_not_modify", "constraints", "validation", "parent", "group", "discipline"}
+PRIORITIES = ("could", "should", "must")             # lowest is cut first
+TIME = {"run_hours": 5,                              # deadline when usage cannot be read
+        "size_minutes": {"S": 10, "M": 20, "L": 40},
+        "grace": 1.5,                                # hard stop at this multiple of the timebox
+        "usage_cache_seconds": 60}
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 VAGUE = re.compile(r"\b(various|etc|stuff|things|as needed|and more|misc|miscellaneous|"
                    r"help with|general tasks|anything|whatever)\b", re.I)
 
@@ -754,6 +762,10 @@ def analyze_plan(tasks, agent_owns, cfg):
             errs.append(f"{tid}: model must be one of {', '.join(TASK_MODELS)}")
         if t.get("size") not in (None, *SIZES):
             errs.append(f"{tid}: size must be one of {', '.join(SIZES)}")
+        if t.get("priority") not in (None, *PRIORITIES):
+            errs.append(f"{tid}: priority must be one of {', '.join(reversed(PRIORITIES))}")
+        if t.get("minutes") is not None and not (isinstance(t["minutes"], (int, float)) and t["minutes"] > 0):
+            errs.append(f"{tid}: minutes must be a positive number")
         agent = t.get("agent")
         if agent != "orchestrator" and agent not in agent_owns:
             errs.append(f"{tid}: agent {agent!r} is not in the team (or use 'orchestrator')")
@@ -892,12 +904,78 @@ def estimate_pct(ctx, model, size):
     return b["size_pct"][size] * b["model_factor"].get(model, b["model_factor"]["opus"])
 
 
-def usage_now(ctx, left=None):
+USAGE_RE = re.compile(r"Current session:\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?resets\s+"
+                      r"(?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d\d))?\s*([ap]m))?")
+WEEK_RE = re.compile(r"Current week \(all models\):\s*(\d+(?:\.\d+)?)%")
+
+
+def parse_usage(text, now_ts=None):
+    """{five_hour, seven_day} from the text `/usage` prints, or None if it is not recognised.
+    Times are read as local time, which is how Claude Code prints them."""
+    m = USAGE_RE.search(text or "")
+    if not m:
+        return None
+    resets = None
+    if m.group(4):
+        base = datetime.datetime.fromtimestamp(now_ts or time.time())
+        hour = int(m.group(4)) % 12 + (12 if m.group(6) == "pm" else 0)
+        minute = int(m.group(5) or 0)
+        try:
+            if m.group(2):
+                when = datetime.datetime(base.year, MONTHS.index(m.group(2)) + 1, int(m.group(3)), hour, minute)
+                if when < base - datetime.timedelta(days=1):
+                    when = when.replace(year=base.year + 1)
+            else:
+                when = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                if when <= base:
+                    when += datetime.timedelta(days=1)
+            resets = int(when.timestamp())
+        except ValueError:
+            pass
+    week = WEEK_RE.search(text)
+    return {"five_hour": {"used_percentage": float(m.group(1)), "resets_at": resets},
+            "seven_day": {"used_percentage": float(week.group(1))} if week else {}}
+
+
+def run_usage():
+    """Raw `/usage` text, or None. A local command: no model call, no cost. Tests patch this."""
+    if os.environ.get("ORCH_NO_USAGE") or not shutil.which("claude"):
+        return None
+    try:
+        r = subprocess.run(["claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence"],
+                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
+                           cwd=tempfile.gettempdir(), env={**os.environ, "ORCH_NO_USAGE": "1"})
+        return json.loads(r.stdout).get("result") if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        return None
+
+
+def refresh_usage(ctx):
+    """Update limits.json from `/usage` if it is older than the cache time. Never called from hooks."""
+    path = ctx.user_orch / "limits.json"
+    try:
+        old = read_json(path, {}) or {}
+    except OrchError:
+        old = {}
+    if time.time() - old.get("ts", 0) < time_cfg(ctx)["usage_cache_seconds"]:
+        return
+    data = parse_usage(run_usage())
+    if data:
+        write_json(path, {"ts": time.time(), "source": "/usage", **data})
+
+
+def time_cfg(ctx):
+    return {**TIME, **(ctx.cfg.get("time") or {})}
+
+
+def usage_now(ctx, left=None, refresh=True):
     """(used % of the 5-hour window or None if unknown, resets_at or None, source or reason)."""
     if left is not None:
         if not 0 <= left <= 100:
             raise OrchError("--left is a percentage: 0 to 100")
         return 100.0 - left, None, "--left"
+    if refresh:
+        refresh_usage(ctx)
     d = read_json(ctx.user_orch / "limits.json", {}) or {}
     w = d.get("five_hour") or {}
     used, reset = w.get("used_percentage"), w.get("resets_at")
@@ -907,78 +985,201 @@ def usage_now(ctx, left=None):
         return None, None, "the window has reset since the last reading"
     if time.time() - d.get("ts", 0) > 60 * budget_cfg(ctx)["stale_minutes"]:
         return None, reset, "usage data is stale"
-    return float(used), reset, "status line"
+    return float(used), reset, "usage"
 
 
 def clock(ts):
     return time.strftime("%H:%M", time.localtime(ts)) if ts else None
 
 
-def pack_sessions(order, deps, cost, first, full):
-    """order is topological. Each task lands in the earliest session with room that is not
-    before any of its dependencies'. Every cost must be <= full."""
-    sessions, room, where = [[]], [first], {}
-    for tid in order:
-        i = max([where[d] for d in deps.get(tid, []) if d in where] or [0])
-        while True:
-            if i == len(sessions):
-                sessions.append([])
-                room.append(full)
-            if cost[tid] <= room[i]:
-                break
-            i += 1
-        sessions[i].append(tid)
-        room[i] -= cost[tid]
-        where[tid] = i
-    return sessions
+def task_minutes(ctx, t):
+    return t.get("minutes") or time_cfg(ctx)["size_minutes"][t.get("size") or "M"]
 
 
-def plan_budget(ctx, tasks, agents, waves, left=None):
-    """Split the unfinished tasks into usage sessions. None when no task declares a size."""
-    by = {t["id"]: t for t in tasks if t.get("status") not in ("done", "skipped")}
-    if not any(t.get("size") for t in by.values()):
-        return None
+def task_cost(ctx, t, agents):
+    """% of the usage window; only sized tasks count against the budget."""
+    return estimate_pct(ctx, task_model(t, agents), t["size"]) if t.get("size") else 0.0
+
+
+def effective_priority(tasks):
+    """{id: rank}. A task something more important depends on is just as important."""
+    rank = {k: PRIORITIES.index(t.get("priority") or "must") for k, t in tasks.items()}
+    changed = True
+    while changed:
+        changed = False
+        for k, t in tasks.items():
+            if t.get("agent") == "orchestrator":
+                continue  # wrap-up runs on whatever survives
+            for d in t.get("depends_on", []):
+                if d in rank and rank[d] < rank[k]:
+                    rank[d], changed = rank[k], True
+    return rank
+
+
+def fit(tasks, order, minutes, cost, mins_left, pct_left, remaining=None):
+    """Ids to cut so what is left fits the time and budget: lowest priority first, newest first.
+    A `must` is cut only when it cannot fit even on its own."""
+    remaining = remaining or {}
+    open_ = [k for k in order if tasks[k]["status"] in ("pending", "in_progress")
+             or (tasks[k]["status"] == "failed" and not tasks[k].get("exhausted"))]
+    cuttable = [k for k in open_ if tasks[k]["status"] != "in_progress" and tasks[k]["agent"] != "orchestrator"]
+    rank, cut = effective_priority(tasks), set()
+
+    def over():
+        end = {}
+
+        def finish(k):  # longest chain: independent tasks run in parallel
+            if k not in end:
+                end[k] = max([finish(d) for d in tasks[k].get("depends_on", []) if d in open_] or [0]) + \
+                    (0 if k in cut else remaining.get(k, minutes[k]))
+            return end[k]
+        need = max([finish(k) for k in open_ if k not in cut] or [0])
+        spend = sum(cost[k] for k in open_ if k not in cut and tasks[k]["agent"] != "orchestrator")
+        return need > mins_left + 1e-9 or (pct_left is not None and spend > pct_left + 1e-9)
+
+    def with_dependents(k):
+        found, todo = {k}, [k]
+        while todo:
+            cur = todo.pop()
+            for x in cuttable:
+                if cur in tasks[x].get("depends_on", []) and x not in found:
+                    found.add(x)
+                    todo.append(x)
+        return found
+
+    while over():
+        pool = [k for k in cuttable if k not in cut and rank[k] < PRIORITIES.index("must")]
+        if not pool:
+            break
+        low = min(rank[k] for k in pool)
+        level = [k for k in pool if rank[k] == low]
+        leaves = [k for k in level if not any(k in tasks[x].get("depends_on", []) and x not in cut
+                                              for x in cuttable)]
+        cut.add((leaves or level)[-1])
+    for k in cuttable:
+        if k not in cut and (mins_left <= 0 or minutes[k] > mins_left
+                             or (pct_left is not None and cost[k] > pct_left)):
+            cut |= with_dependents(k)
+    return [k for k in order if k in cut]
+
+
+def clock_time(ts):
+    return time.strftime("%H:%M", time.localtime(ts)) if ts else "none"
+
+
+def new_clock(ctx, planned, hours=None, left=None):
+    """The run's deadline and starting budget. Defaults come from the session's own limit."""
+    used, reset, _ = usage_now(ctx, left)
+    t0 = time.time()
+    if hours is None:
+        deadline = reset if reset and reset > t0 else t0 + time_cfg(ctx)["run_hours"] * 3600
+    else:
+        if hours < 0:
+            raise OrchError("--hours must be 0 (no limit) or more")
+        deadline = t0 + hours * 3600 if hours else None
+    return {"start": t0, "deadline": deadline, "left": None if used is None else 100.0 - used,
+            "planned": planned, "max_added": max(3, math.ceil(planned * 0.2))}
+
+
+def free_budget(ctx, run, left=None):
+    """% of the window left for subagent work (the reserve is the manager's), or None if unknown."""
+    used, _, _ = usage_now(ctx, left)
+    if used is not None:
+        free = 100 - used
+    else:
+        start = run["clock"].get("left")
+        if start is None:
+            return None
+        free = start - sum(x.get("est_pct") or 0 for x in run["tasks"].values()
+                           if x["status"] in ("done", "failed"))
+    return max(0.0, free - budget_cfg(ctx)["reserve_pct"])
+
+
+def enforce_fit(ctx, run, left=None):
+    """Cut what no longer fits and move it to the backlog. Returns the ids cut."""
+    clock_, tasks, agents = run.get("clock"), run["tasks"], run["team"]["agents"]
+    if not clock_:
+        return []
+    t0 = time.time()
+    mins_left = (clock_["deadline"] - t0) / 60 if clock_["deadline"] else float("inf")
+    minutes = {k: task_minutes(ctx, t) for k, t in tasks.items()}
+    cost = {k: task_cost(ctx, t, agents) for k, t in tasks.items()}
+    remaining = {k: max(0.0, (t["due_ts"] - t0) / 60) for k, t in tasks.items()
+                 if t["status"] == "in_progress" and t.get("due_ts")}
+    cut = fit(tasks, run["order"], minutes, cost, mins_left, free_budget(ctx, run, left), remaining)
+    why = "past the deadline" if mins_left <= 0 else "did not fit the time or budget left"
+    for k in cut:
+        tasks[k].update(status="skipped", finished=now(), cut=why)
+        tasks[k]["history"].append({"ts": now(), "event": "cut", "note": why})
+        run.setdefault("backlog", []).append(f"{k} {tasks[k]['title']}: cut, {why}")
+        ctx.log(run["id"], "task_cut", task=k, why=why)
+    return cut
+
+
+def plan_schedule(ctx, tasks, agents, order, hours=None, left=None):
+    """What `plan --check` shows for approval: times, budget and what would not fit."""
+    clock_ = new_clock(ctx, len(tasks), hours, left)
+    by = {t["id"]: t for t in tasks}
     full = 100 - budget_cfg(ctx)["reserve_pct"]
-    used, reset, source = usage_now(ctx, left)
-    first = full if used is None else max(0, full - used)
-    order = [tid for wave in waves for tid in wave if tid in by]
-    cost = {tid: estimate_pct(ctx, task_model(by[tid], agents), by[tid].get("size") or "M") for tid in order}
-    errs = [f"{tid}: needs ≈{c:.0f}% of a window but a session holds {full:.0f}%: split it"
-            for tid, c in cost.items() if c > full]
-    warns = [f"{tid}: no size, assumed M" for tid in order if not by[tid].get("size")]
-    if used is None:
-        warns.append(f"usage unknown ({source}): assumed a fresh window. Ask the user for the "
-                     "percentage left (/usage) and pass --left")
+    errs, warns = [], []
+    minutes = {k: task_minutes(ctx, t) for k, t in by.items()}
+    cost = {k: task_cost(ctx, t, agents) for k, t in by.items()}
+    errs += [f"{k}: needs ≈{c:.0f}% of a window but a session holds {full:.0f}%: split it"
+             for k, c in cost.items() if c > full]
+    if len(tasks) > 12:
+        warns.append(f"{len(tasks)} tasks: split into milestones, each its own run that works end to end")
+    if clock_["left"] is None:
+        warns.append("usage unknown: the budget is not limited. Ask the user for the percentage left "
+                     "(/usage) and pass --left")
     week = ((read_json(ctx.user_orch / "limits.json", {}) or {}).get("seven_day") or {}).get("used_percentage")
     if week is not None and week > 90:
         warns.append(f"weekly limit is {week:.0f}% used")
-    lines = []
-    if not errs:
-        deps = {tid: by[tid].get("depends_on", []) for tid in order}
-        for i, ids in enumerate(pack_sessions(order, deps, cost, first, full)):
-            when = "now" if i == 0 else (f"after {clock(reset)}" if i == 1 and reset else "after a reset")
-            lines.append(f"Session {i + 1} ({when}): " + (f"{', '.join(ids)}  ≈{sum(cost[x] for x in ids):.0f}%"
-                                                          if ids else "nothing fits"))
-    return {"errors": errs, "warnings": warns, "sessions": lines}
+    t0 = clock_["start"]
+    mins_left = (clock_["deadline"] - t0) / 60 if clock_["deadline"] else float("inf")
+    pct_left = None if clock_["left"] is None else max(0.0, clock_["left"] - budget_cfg(ctx)["reserve_pct"])
+    pseudo = {k: {"status": "pending", "agent": t.get("agent"), "priority": t.get("priority"),
+                  "depends_on": t.get("depends_on", [])} for k, t in by.items()}
+    cut = set(fit(pseudo, order, minutes, cost, mins_left, pct_left))
+    due, lines = {}, ["", f"{'Task':<8}{'Priority':<10}{'Model':<9}{'Budget':<8}{'Timebox':<9}Due by"]
+    for k in order:  # order is topological
+        t = by[k]
+        start = max([due[d] for d in t.get("depends_on", []) if d in due] or [t0])
+        if k not in cut:
+            due[k] = start + minutes[k] * 60
+        budget = f"≈{cost[k]:.0f}%" if t.get("size") else "-"
+        lines.append(f"{k:<8}{t.get('priority') or 'must':<10}{task_model(t, agents) or '-':<9}{budget:<8}"
+                     f"{f'{minutes[k]:.0f} min':<9}" +
+                     (" will not fit -> backlog" if k in cut else f" {clock_time(due[k])}"))
+    if due and clock_["deadline"] and max(due.values()) > clock_["deadline"]:
+        warns.append("even after cutting, the remaining work ends after the deadline: reduce the plan")
+    budget_line = "budget unknown" if clock_["left"] is None else \
+        f"{clock_['left']:.0f}% left ({budget_cfg(ctx)['reserve_pct']}% reserved)"
+    lines.append(f"Deadline {clock_time(clock_['deadline'])} · {budget_line} · "
+                 f"up to {clock_['max_added']} added tasks")
+    return {"errors": errs, "warnings": warns, "lines": lines, "cut": sorted(cut)}
 
 
-def gate_budget(ctx, run, tid, t, left=None):
-    """Refuse to start a sized task that does not fit what is left. Returns the estimate."""
-    b = budget_cfg(ctx)
-    est = estimate_pct(ctx, task_model(t, run["team"]["agents"]), t["size"])
-    used, reset, _ = usage_now(ctx, left)
-    if used is None:
-        return est
-    # the manager's own tasks are what the reserve is for
-    reserve = 0 if t["agent"] == "orchestrator" else b["reserve_pct"]
-    running = sum(x.get("est_pct") or 0 for k, x in run["tasks"].items()
-                  if k != tid and x["status"] == "in_progress")
-    free = 100 - used - reserve - running
-    if est > free:
-        raise OrchError(f"{tid} needs ≈{est:.0f}% of the window but only {max(0, free):.0f}% is free "
-                        f"({reserve}% reserved, {running:.0f}% in progress). Leave it for the next session"
-                        + (f" (resets {clock(reset)})" if reset else "") + ", or --force")
-    return est
+def clock_status(ctx, run):
+    """One line: time, budget, progress and growth of the run."""
+    c = run.get("clock")
+    if not c:
+        return ""
+    tasks = run["tasks"].values()
+    used_min = (time.time() - c["start"]) / 60
+    parts = [f"Time: {used_min:.0f} min used"]
+    if c["deadline"]:
+        left_min = (c["deadline"] - time.time()) / 60
+        parts[0] += f", deadline {clock_time(c['deadline'])} " + \
+            (f"({left_min:.0f} min left)" if left_min > 0 else "(PASSED)")
+    used, _, _ = usage_now(ctx, refresh=False)
+    if used is not None:
+        parts.append(f"Budget left: {100 - used:.0f}%")
+    planned = [t for t in tasks if not t.get("added")]
+    parts.append(f"Planned done {sum(t['status'] == 'done' for t in planned)}/{len(planned)}")
+    parts.append(f"Added {sum(bool(t.get('added')) for t in tasks)}/{c['max_added']}")
+    parts.append(f"Cut {sum(bool(t.get('cut')) for t in tasks)}")
+    parts.append(f"Backlog {len(run.get('backlog', []))}")
+    return " · ".join(parts)
 
 
 def record_cost(ctx, run, tid, t):
@@ -1132,7 +1333,7 @@ def new_run_id(title):
     return f"{slug}-{uuid.uuid4().hex[:4]}"
 
 
-def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False):
+def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours=None, left=None):
     title = title or plan.get("title") or "untitled"
     rid = rid or new_run_id(title)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,20}", rid):
@@ -1169,7 +1370,7 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False):
             "title": t["title"], "agent": t["agent"], "depends_on": t.get("depends_on", []),
             "owns": t.get("owns"), "description": t.get("description", ""),
             "acceptance": t.get("acceptance", []), "model": t.get("model"), "size": t.get("size"),
-            "verify": t.get("verify") or [],
+            "verify": t.get("verify") or [], "priority": t.get("priority"), "minutes": t.get("minutes"),
             "status": "pending", "attempts": 0, "history": []} for t in plan["tasks"]},
     }
     if "git" in plan:
@@ -1179,6 +1380,7 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False):
     if git_on(ctx, run):
         for t in run["tasks"].values():
             t.update(branch=None, pr=None, review_rounds=0, finding=None)
+    run["clock"] = new_clock(ctx, len(plan["tasks"]), hours, left)
     ctx.save_run(run)
     if plan_file:
         shutil.copy(plan_file, ctx.run_dir(rid) / "plan.md")
@@ -1247,7 +1449,8 @@ def status_text(ctx, run, full=False):
     starts, stops = spawn_events(ctx, run["id"])
     out = [f"PROJECT: {run['title']}   (run {run['id']}, {run['status'].upper()})",
            f"Progress: {done}/{total} tasks ({pct}%)   "
-           f"Verified subagent spawns (hook log): {len(starts)} started, {len(stops)} finished", ""]
+           f"Verified subagent spawns (hook log): {len(starts)} started, {len(stops)} finished",
+           clock_status(ctx, run), ""]
     out.append("| Agent | Responsibility | Status |")
     out.append("|---|---|---|")
     bases = [a["name"] for a in run["team"]["agents"]]
@@ -1455,6 +1658,8 @@ def doctor_problems(ctx, run=None):
     if git_cfg(ctx, run).get("enabled") and not shutil.which("gh"):
         problems.append("repo flow is on but gh is not installed")
     problems += [f"recorded {x}" for x in hook_errors(ctx)]
+    if not os.environ.get("ORCH_NO_USAGE") and usage_now(ctx)[0] is None:
+        problems.append("cannot read usage (`claude -p /usage`): pass --left to plan --check and run init")
     return problems
 
 
@@ -1620,19 +1825,19 @@ def cmd_plan(ctx, a):
         if isinstance(pgit, dict) and {**(ctx.cfg.get("git") or {}), **pgit}.get("enabled") and \
                 not any(s.get("extends") == "reviewer" for s in agents):
             an["warnings"].append("git.enabled but no reviewer in team")
-    if not an["errors"]:
-        budget = plan_budget(ctx, plan["tasks"], agents, an["waves"], a.left)
-        if budget:
-            an["errors"] += budget["errors"]
-            an["warnings"] += budget["warnings"]
-            an["sessions"] = budget["sessions"]
+    if not an["errors"] and a.file and not a.run and a.hours != 0:
+        sched = plan_schedule(ctx, plan["tasks"], agents, [k for w in an["waves"] for k in w],
+                              a.hours, a.left)
+        an["errors"] += sched["errors"]
+        an["warnings"] += sched["warnings"]
+        an["schedule"], an["cut"] = sched["lines"], sched["cut"]
     if a.json:
         out(an, True)
     else:
         print(plan_summary(plan, an, poke_names(ctx, agents, {"git": {"config": pgit or {}}}))
               if not an["errors"] else "PLAN INVALID")
         if not an["errors"]:
-            for line in an.get("sessions", []):
+            for line in an.get("schedule", []):
                 print(line)
         for e in an["errors"]:
             print(f"error: {e}")
@@ -1655,13 +1860,15 @@ def cmd_run(ctx, a):
             plan = extract_plan(load_input(a.from_plan))
         else:
             raise OrchError("run init needs --from-plan FILE (markdown with orch-plan block, or JSON)")
-        run, warns = init_run(ctx, plan, a.title, a.id, a.from_plan if a.from_plan != "-" else None, a.force)
+        run, warns = init_run(ctx, plan, a.title, a.id, a.from_plan if a.from_plan != "-" else None, a.force,
+                              a.hours, a.left)
         print(f"run {run['id']} initialized and active: {len(run['tasks'])} tasks, "
               f"{len(run['team']['agents'])} agents")
         for base, name in run["names"].items():
             print(f"  agent {base:<18} -> subagent_type \"{name}\"")
         print(plan_summary(run, {"waves": run["waves"], "critical_path": run["critical_path"]},
                            poke_names(ctx, run["team"]["agents"], run)))
+        print(clock_status(ctx, run))
         for w in warns:
             print(f"warning: {w}")
         for problem in doctor_problems(ctx, run):
@@ -1700,6 +1907,19 @@ def cmd_run(ctx, a):
             done = sum(1 for s in v.values() if s in ("done", "skipped"))
             print(f"{'*' if r['id'] == active else ' '} {r['id']:<16} {r['status']:<10} "
                   f"{done}/{len(v)} tasks  {r['title']}")
+    elif a.action == "extend":
+        run = ctx.load_run(a.run)
+        planned = (run.get("clock") or {}).get("planned") or len(run["tasks"])
+        run["clock"] = new_clock(ctx, planned, a.hours, a.left)
+        restored = [k for k, t in run["tasks"].items() if t.get("cut")]
+        for k in restored:
+            t = run["tasks"][k]
+            t.update(status="pending", cut=None, finished=None)
+            t["history"].append({"ts": now(), "event": "restored by run extend"})
+        run["backlog"] = [x for x in run.get("backlog", []) if x.split(" ", 1)[0] not in restored]
+        ctx.save_run(run)
+        ctx.log(run["id"], "run_extend", restored=restored)
+        print(f"run {run['id']} extended; restored: {', '.join(restored) or '-'}\n{clock_status(ctx, run)}")
     elif a.action == "activate":
         ctx.load_run(a.run)
         ctx.set_active(a.run)
@@ -1709,6 +1929,14 @@ def cmd_run(ctx, a):
 def cmd_task(ctx, a):
     run = ctx.load_run(a.run)
     if a.action == "add":
+        clock_ = run.get("clock")
+        if clock_ and not a.force:
+            if not a.blocker:
+                raise OrchError("only blockers are added mid-run: pass --blocker \"why\" (a failed acceptance "
+                                "check, real bug or security hole). Otherwise: backlog add \"...\"")
+            if sum(bool(x.get("added")) for x in run["tasks"].values()) >= clock_["max_added"]:
+                raise OrchError(f"this run already added its {clock_['max_added']} extra tasks: "
+                                "use `backlog add` and tell the user")
         if a.id in run["tasks"]:
             raise OrchError(f"task {a.id} already exists")
         nt = norm_title(a.title)
@@ -1725,7 +1953,9 @@ def cmd_task(ctx, a):
         verify = a.verify or list(dict.fromkeys(
             c for t in run["tasks"].values() if t["agent"] == a.agent for c in t.get("verify") or []))
         run["tasks"][a.id] = new_task(a.title, a.agent, a.depends_on, a.owns, a.description,
-                                      a.acceptance, git_on(ctx, run), a.model, a.size, verify)
+                                      a.acceptance, git_on(ctx, run), a.model, a.size, verify,
+                                      a.priority, a.minutes)
+        run["tasks"][a.id].update(added=True, blocker=a.blocker)
         run["tasks"][a.id]["history"].append({"ts": now(), "event": "added"})
         run["order"].append(a.id)
         ctx.save_run(run)
@@ -1747,11 +1977,22 @@ def cmd_task(ctx, a):
             raise OrchError(f"{a.id} waits on unfinished dependencies: {', '.join(pend)}")
         if t["attempts"] >= limit:
             raise OrchError(f"{a.id} reached max attempts ({limit}); escalate to the user")
+        if not a.force:
+            cut = enforce_fit(ctx, run, a.left)
+            if cut:
+                ctx.save_run(run)
+            if a.id in cut:
+                raise OrchError(f"{a.id} was cut: {t['cut']}. It is in the backlog; finish the rest. "
+                                "`run extend` (the user's call) restores it"
+                                + (f". Also cut: {', '.join(x for x in cut if x != a.id)}" if len(cut) > 1 else ""))
+            if t["status"] == "skipped":
+                raise OrchError(f"{a.id} is in the backlog, not startable")
+        else:
+            cut = []
         if t.get("size"):
-            if not a.force:
-                t["est_pct"] = gate_budget(ctx, run, a.id, t, a.left)
+            t["est_pct"] = task_cost(ctx, t, run["team"]["agents"])
             used, reset, source = usage_now(ctx, a.left)
-            if source == "status line":
+            if source == "usage":
                 t["pct_start"] = {"used": used, "resets_at": reset, "ts": time.time()}
         snap = git_state(ctx.project)
         if snap:
@@ -1761,6 +2002,14 @@ def cmd_task(ctx, a):
         t["history"].append({"ts": now(), "event": f"start (attempt {t['attempts']})"})
         record_history(ctx, run, t["agent"], a.id, "start")
         msg = f"{a.id} started (attempt {t['attempts']}/{limit})"
+        if run.get("clock") and t["agent"] != "orchestrator":
+            minutes = task_minutes(ctx, t)
+            t["due_ts"] = time.time() + minutes * 60
+            t["stop_ts"] = time.time() + minutes * 60 * time_cfg(ctx)["grace"]
+            msg += (f"\ndue by {clock_time(t['due_ts'])} (hard stop {clock_time(t['stop_ts'])}): "
+                    "put this in the delegation message")
+        if cut:
+            msg += f"\ncut to the backlog (did not fit): {', '.join(cut)}"
         name = run["names"].get(t["agent"])
         if name:
             msg += f" — delegate with subagent_type \"{name}\""
@@ -1925,6 +2174,17 @@ def cmd_stats(ctx, a):
         print(f"\n{len(lessons.read_text().splitlines())} recorded lesson(s): `orch.py lessons list`")
 
 
+def cmd_backlog(ctx, a):
+    run = ctx.load_run(a.run)
+    if a.action == "add":
+        text = " ".join(a.text).strip()
+        if not text:
+            raise OrchError('backlog add needs text: backlog add "rename the helper"')
+        run.setdefault("backlog", []).append(text)
+        ctx.save_run(run)
+    print("\n".join(f"- {x}" for x in run.get("backlog", [])) or "backlog is empty")
+
+
 def cmd_lessons(ctx, a):
     p = ctx.user_orch / "lessons.jsonl"
     if a.action == "add":
@@ -1987,6 +2247,10 @@ MULTIPART = re.compile(r"\b(build|implement|develop|create|design|research|repor
                        r"service|api|saas|team|agents?)\b", re.I)
 
 
+SMALL = re.compile(r"\b(typo|rename|one[- ]line|one file|single file|small (fix|change|tweak)|"
+                   r"quick (fix|change))\b", re.I)
+
+
 def hook_prompt(ctx, p):
     prompt = p.get("prompt") or ""
     if "[no-orchestrate]" in prompt or prompt.lstrip().startswith("/"):
@@ -2006,7 +2270,10 @@ def hook_prompt(ctx, p):
     # ponytail: keyword+length heuristic; the skill itself makes the real sizing decision.
     if not ctx.cfg.get("suggest_outside_plan_mode", True):
         return
-    if len(prompt.split()) < int(ctx.cfg.get("suggest_min_words", 10)) or not MULTIPART.search(prompt):
+    words = len(prompt.split())
+    if words < 40 and SMALL.search(prompt):
+        return  # a small change needs no team, run or limits
+    if words < int(ctx.cfg.get("suggest_min_words", 10)) or not MULTIPART.search(prompt):
         return
     hook_output("UserPromptSubmit", additionalContext=(
         f"[agent-orchestrator] This request may be multi-part work. Before starting, load the "
@@ -2038,11 +2305,31 @@ def hook_session(ctx, p):
 
 # Commands that lift a safeguard: only the user may approve them.
 OVERRIDES = re.compile(r"orch\.py\b[^\n;|&]*?(--accept-unverified|\btask\s+add\b[^\n;|&]*--verify"
-                       r"|\btask\s+start\b[^\n;|&]*--force)")
+                       r"|\btask\s+(?:start|add)\b[^\n;|&]*--force|\brun\s+extend\b"
+                       r"|\brun\s+init\b[^\n;|&]*--hours[ =]0(?![.\d]))")
+
+
+def time_up(ctx, p):
+    """Reason to stop a subagent whose every running task is past its hard stop, else None."""
+    agent = p.get("agent_type")
+    rid = ctx.active_id()
+    run = read_json(ctx.run_dir(rid) / "run.json") if agent and rid else None
+    if not run:
+        return None
+    base = next((b for b, n in run["names"].items() if n == agent), None) or fallback_identity(ctx, rid, run, p)
+    mine = {k: t for k, t in run["tasks"].items() if t["agent"] == base and t["status"] == "in_progress"}
+    if not mine or not all(t.get("stop_ts") and time.time() > t["stop_ts"] for t in mine.values()):
+        return None
+    return (f"agent-orchestrator: time is up for {', '.join(mine)}. Stop now and end with your ORCH_REPORT "
+            "(status partial), listing what is done and what is left.")
 
 
 def hook_pretool(ctx, p):
     tool = p.get("tool_name")
+    if tool == "Bash" or tool in WRITE_TOOLS:
+        reason = time_up(ctx, p)
+        if reason:
+            return hook_output("PreToolUse", permissionDecision="deny", permissionDecisionReason=reason)
     if tool == "Bash":
         if OVERRIDES.search((p.get("tool_input") or {}).get("command") or ""):
             sub_ = bool(p.get("agent_type"))
@@ -2931,9 +3218,9 @@ def cmd_git_health(ctx, a):
 
 
 def new_task(title, agent, depends_on, owns, description, acceptance, git, model=None, size=None,
-             verify=None):
+             verify=None, priority=None, minutes=None):
     t = {"title": title, "agent": agent, "depends_on": depends_on, "owns": owns or None,
-         "model": model, "size": size, "verify": verify or [],
+         "model": model, "size": size, "verify": verify or [], "priority": priority, "minutes": minutes,
          "description": description or "", "acceptance": acceptance, "status": "pending",
          "attempts": 0, "history": []}
     if git:
@@ -3094,7 +3381,10 @@ def cmd_pr_review(ctx, a):
     n = pr["number"]
     head = json.loads(run_gh(["pr", "view", str(n), "-R", repo, "--json", "headRefOid"]).stdout)["headRefOid"]
     k = t.get("review_rounds", 0) + 1
-    maxr = int(cfg.get("max_review_rounds", 3))
+    maxr = int(cfg.get("max_review_rounds", 2))
+    if a.verdict == "changes" and k > maxr:
+        raise OrchError(f"round limit of {maxr} reached for {tid}: approve it, or `backlog add` what is "
+                        "left and `task skip` it. Another changes round is not posted")
     marker = f"<!-- orch-review task={tid} round={k} verdict={'approve' if a.verdict == 'approve' else 'changes'} sha={head} -->"
     text = marker + "\n" + body
     state = "success" if a.verdict == "approve" else "failure"
@@ -3700,10 +3990,13 @@ def build_parser():
     s.add_argument("--run", help="render an existing run's plan instead")
     s.add_argument("--mermaid", action="store_true")
     s.add_argument("--left", type=float, help="percent of the 5-hour window left (from /usage)")
+    s.add_argument("--hours", type=float, help="hours to the deadline (default: session reset; 0: none)")
     s.add_argument("--json", action="store_true")
 
-    s = sub.add_parser("run", help="run lifecycle: init|close|list|activate")
-    s.add_argument("action", choices=["init", "close", "list", "activate"])
+    s = sub.add_parser("run", help="run lifecycle: init|close|list|activate|extend")
+    s.add_argument("action", choices=["init", "close", "list", "activate", "extend"])
+    s.add_argument("--hours", type=float, help="init/extend: hours to the deadline (0: no deadline)")
+    s.add_argument("--left", type=float, help="init/extend: percent of the 5-hour window left")
     s.add_argument("--from-plan")
     s.add_argument("--title")
     s.add_argument("--id")
@@ -3733,6 +4026,9 @@ def build_parser():
     s.add_argument("--model", choices=TASK_MODELS, help="add: model for this task")
     s.add_argument("--size", choices=SIZES, help="add: expected token cost")
     s.add_argument("--left", type=float, help="start: percent of the 5-hour window left")
+    s.add_argument("--priority", choices=PRIORITIES, help="add: must (default), should or could")
+    s.add_argument("--minutes", type=float, help="add: timebox")
+    s.add_argument("--blocker", help="add: why this cannot wait for another run")
 
     s = sub.add_parser("status", help="execution report for a run")
     s.add_argument("--run")
@@ -3741,6 +4037,11 @@ def build_parser():
 
     s = sub.add_parser("stats", help="cross-run quality stats and agent lint")
     s.add_argument("--json", action="store_true")
+
+    s = sub.add_parser("backlog", help="findings left for later: add|list")
+    s.add_argument("action", choices=["add", "list"])
+    s.add_argument("text", nargs="*")
+    s.add_argument("--run")
 
     s = sub.add_parser("lessons", help="record/list reusable execution lessons")
     s.add_argument("action", choices=["add", "list"])
@@ -3804,7 +4105,7 @@ def main(argv=None):
         ctx = Ctx(a.project)
         handler = {"doctor": cmd_doctor, "env": cmd_env, "init": cmd_init, "agent": cmd_agent, "team": cmd_team, "plan": cmd_plan,
                    "run": cmd_run, "task": cmd_task, "status": cmd_status, "stats": cmd_stats,
-                   "lessons": cmd_lessons, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd]
+                   "lessons": cmd_lessons, "backlog": cmd_backlog, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd]
         if a.cmd == "task" and a.action == "done":
             prepare_done(ctx, a)
         with contextlib.nullcontext() if a.cmd in UNLOCKED else locked(ctx.orch / ".lock"):

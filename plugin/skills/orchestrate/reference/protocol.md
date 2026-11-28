@@ -56,7 +56,8 @@ The factory never overwrites a file it did not generate. To regenerate one of it
 - Unknown keys in the plan, a task or an agent are errors.
 - Ownership globs: `**` crosses folders, `*` and `?` stay inside one; a directory name owns its contents. `must_not_modify` matches broadly.
 - `model` (`haiku`, `sonnet`, `opus`, `fable`) overrides the agent's model. `task start` prints the model for the Agent call; from the third attempt it is one tier higher.
-- `size` (`S`, `M`, `L`) is the expected usage cost and turns on budget planning.
+- `size` (`S`, `M`, `L`) is the expected usage cost; only sized tasks count against the budget.
+- `priority` is `must` (default), `should` or `could`; a task inherits the priority of what depends on it. `minutes` overrides the timebox (default by size: 10, 20, 40).
 
 ## Plan block
 
@@ -117,17 +118,27 @@ Pass the report to `ORCH task done <id> --report -`. It checks:
 
 Warnings mean you must look before you accept the work.
 
-## Usage budget
+## Deadlines and budget
 
-Costs are percentages of the 5-hour usage window. The guess is `size_pct[size] × model_factor[model]`; after 3 measured samples for a model and size, their average replaces it. Override the defaults with a `budget` key in `config.json` (each listed sub-key replaces the default):
+Each run records a clock: deadline, starting budget and how many tasks may be added (the larger of 3 or 20% of the plan).
+
+- **Deadline:** `--hours` on `plan --check` / `run init` / `run extend`; otherwise the session reset time; otherwise 5 hours. `--hours 0` means no deadline.
+- **Budget:** `--left`, else `claude -p "/usage"` (a local command; cached 60s), else the status line file, else unlimited. A reserve is kept for the manager.
+- **Cutting:** at each `task start`, if what is left does not fit, `could` then `should` tasks are skipped into the backlog; a `must` only if it cannot fit on its own. The orchestrator's tasks are never cut.
+- **Timebox:** `task start` records a due time; at `grace` times the timebox the `PreToolUse` hook denies that agent's edits and commands.
+- **Estimates:** cost is `size_pct[size] × model_factor[model]`, replaced by the average of 3 or more measured runs.
+
+Override with `budget` and `time` keys in `config.json` (each listed sub-key replaces the default):
 
 ```json
 {"budget": {"size_pct": {"S": 3, "M": 8, "L": 18},
             "model_factor": {"haiku": 0.2, "sonnet": 1, "opus": 2.5, "fable": 4},
-            "reserve_pct": 15, "stale_minutes": 30}}
+            "reserve_pct": 15, "stale_minutes": 30},
+ "time": {"run_hours": 5, "size_minutes": {"S": 10, "M": 20, "L": 40},
+          "grace": 1.5, "usage_cache_seconds": 60}}
 ```
 
-Readings come from the status line (`install.py statusline`), saved to `~/.claude/orchestrator/limits.json`; measurements go to `cost_history.json` beside it. Without a fresh reading, pass `--left <pct>`; with neither, nothing is blocked. These are estimates, not enforced token or time limits.
+These are estimates and guards, not enforced token limits.
 
 ## Run state on disk
 
@@ -157,6 +168,8 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | `plan --check FILE [--mermaid] [--json] [--left PCT]` | validate a plan; tree, waves, critical path, session split |
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |
 | `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle |
+| `run extend [--hours H] [--left PCT]` | new deadline; restores cut tasks (asks the user) |
+| `backlog add "text"` / `backlog list` | findings left for later |
 | `team create --spec FILE [--run ID]` | add agents to a run mid-flight |
 | `agent create --spec FILE [--scope run\|project\|user] [--force]` | single or batch agent creation |
 | `agent validate [NAME\|PATH...] [--all]` | validate any agent file (generated or hand-written) |

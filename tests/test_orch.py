@@ -39,7 +39,8 @@ class Base(unittest.TestCase):
         self.cfg = Path(self.tmp.name) / "cfg"
         self.proj.mkdir()
         self.cfg.mkdir()
-        self.env = {"ORCH_PROJECT_DIR": str(self.proj), "CLAUDE_CONFIG_DIR": str(self.cfg)}
+        self.env = {"ORCH_PROJECT_DIR": str(self.proj), "CLAUDE_CONFIG_DIR": str(self.cfg),
+                    "ORCH_NO_USAGE": "1"}  # never call the real `claude` from tests
         self._old = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
 
@@ -295,7 +296,7 @@ class RunTests(Base):
         self.init_run()
         self.assertEqual(self.cli("task", "add", "T9", "--title", "contracts", "--agent", "api")[0], 1)
         self.assertEqual(self.cli("task", "add", "T9", "--title", "Fix UI mismatch", "--agent", "ui",
-                                  "--depends-on", "T3")[0], 0)
+                                  "--depends-on", "T3", "--blocker", "ui calls a missing field")[0], 0)
 
     def test_second_active_run_blocked(self):
         self.init_run()
@@ -458,19 +459,6 @@ class RoutingAndBudgetTests(Base):
         saved = json.loads((self.cfg / "orchestrator" / "limits.json").read_text())
         self.assertEqual(saved["five_hour"]["used_percentage"], 42.4)
 
-    def test_pack_sessions_respects_room_and_dependencies(self):
-        got = orch.pack_sessions(["a", "b", "c", "d"], {"c": ["b"]},
-                                 {"a": 10, "b": 80, "c": 5, "d": 5}, 20, 85)
-        # b does not fit now; c depends on b so it cannot run earlier; d is independent
-        self.assertEqual(got, [["a", "d"], ["b", "c"]])
-
-    def test_plan_check_splits_into_sessions(self):
-        tasks = self.sized(("L", "opus"), ("M", "haiku"), ("M", "haiku"), ("S", None))
-        rc, out, err = self.cli("plan", "--check", self.plan_file(tasks=tasks), "--left", "20")
-        self.assertEqual(rc, 0, err)
-        self.assertIn("Session 1 (now): nothing fits", out)  # T1 needs 45%, all else depends on it
-        self.assertIn("Session 2", out)
-
     def test_plan_rejects_oversized_and_bad_fields(self):
         orch.write_json(self.proj / ".claude" / "orchestrator" / "config.json",
                         {"budget": {"size_pct": {"S": 3, "M": 8, "L": 90}}})
@@ -484,7 +472,6 @@ class RoutingAndBudgetTests(Base):
     def test_unsized_plan_has_no_budget_output(self):
         rc, out, _ = self.cli("plan", "--check", self.plan_file(), "--left", "1")
         self.assertEqual(rc, 0)
-        self.assertNotIn("Session", out)
         self.init_run()
         self.assertEqual(self.cli("task", "start", "T1", "--left", "0")[0], 0)
 
@@ -492,7 +479,8 @@ class RoutingAndBudgetTests(Base):
         self.init_run(tasks=self.sized(("M", "sonnet")))
         rc, _, err = self.cli("task", "start", "T1", "--left", "20")  # 8% needed, 5% free
         self.assertEqual(rc, 1)
-        self.assertIn("next session", err)
+        self.assertIn("cut", err)
+        self.cli("run", "extend", "--left", "100")
         rc, out, err = self.cli("task", "start", "T1", "--left", "20", "--force")
         self.assertEqual(rc, 0, err)
         self.assertIn("model: sonnet", out)
@@ -670,7 +658,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.5.0")
+        self.assertEqual(orch.VERSION, "2.6.0")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()
@@ -1121,13 +1109,12 @@ class PrReviewTests(PrBase):
         status = [a for a, _ in self.fake.gh_calls if "statuses" in " ".join(a)][0]
         self.assertIn("context=orch/review", status)
         self.assertIn("state=failure", status)
-        self.assertEqual(self.review("changes")[0], 0)
         rc, out, _ = self.review("changes")
         self.assertEqual(rc, 3)
         o = json.loads(out)
-        self.assertEqual((o["round"], o["escalated"]), (3, True))
+        self.assertEqual((o["round"], o["escalated"]), (2, True))
         pr = self.run_json()["tasks"]["T1"]
-        self.assertEqual((pr["review_rounds"], pr["pr"]["state"], pr["pr"]["escalated"]), (3, "changes_requested", True))
+        self.assertEqual((pr["review_rounds"], pr["pr"]["state"], pr["pr"]["escalated"]), (2, "changes_requested", True))
         rc, out, _ = self.review("approve", body="")  # approve clears the flag
         self.assertEqual(rc, 0)
         self.assertFalse(json.loads(out)["escalated"])
@@ -1177,7 +1164,7 @@ class ConcurrencyTests(V2Base):
         code = SLOW_CLI.format(scripts=str(SCRIPT.parent), tests=str(ROOT / "tests"))
         cmds = [["pr", "review", "T1", "--verdict", "approve"],
                 ["pr", "review", "T2", "--verdict", "approve"],
-                ["task", "add", "T9", "--title", "Follow up", "--agent", "api"]]
+                ["task", "add", "T9", "--title", "Follow up", "--agent", "api", "--blocker", "bug"]]
         procs = [subprocess.Popen([sys.executable, "-c", code, *c], stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for c in cmds]
         for p in procs:

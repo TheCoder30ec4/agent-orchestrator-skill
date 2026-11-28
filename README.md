@@ -25,18 +25,14 @@ Full details, manual commands and auto-update are in §6. Sections below use the
 
 ---
 
-## Cost: model routing and usage budget (dev plugin)
+## Cost, time and limits (dev plugin)
 
-- **Manager on Opus.** Run `/model opus` for the whole run. The skill's `model: opus` only covers a turn started with the slash command.
-- **Cheapest capable model per task.** Haiku for well-specified code, tests and docs; Sonnet to judge each task and for tricky code; Opus for architecture and security. A task that fails twice moves up one tier.
-- **Skills per agent.** Up to 3 are preloaded; installing a new one needs your yes. Code-writing agents also carry [ponycave](https://github.com/TheCoder30ec4/ponycave-skill).
-- **Session budget.** Sized tasks (`S`, `M`, `L`) are split into what fits now and what waits for later sessions.
+- **Manager on Opus** (`/model opus` for the whole run); cheaper models do the work, with a task that fails twice moving up one tier.
+- **Skills per agent:** up to 3 preloaded, installing new ones needs your yes. Code-writing agents also carry [ponycave](https://github.com/TheCoder30ec4/ponycave-skill).
+- **Every run has a deadline and a budget**, read from `/usage`. The plan shows each task's due time before you approve it.
+- **It ends:** work that no longer fits is cut to a backlog (lowest priority first), only blockers can be added mid-run, and review rounds are capped.
 
-```bash
-python3 install.py statusline   # records your 5-hour usage so plans can use it
-```
-
-The status line is a terminal feature, and has not been verified in the VS Code panel. Without a reading, give the percentage left from `/usage`. Costs are estimates, not enforced limits.
+Costs and times are estimates. Hooks stop subagents, not the main session, which is instead refused new work.
 
 ## What stops a run going wrong
 

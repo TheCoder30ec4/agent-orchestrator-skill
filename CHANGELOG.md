@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-11-29
+
+### Added
+- Run deadlines and budgets, read from `/usage`. `plan --check` prints a schedule with due times and what will not fit.
+- Task `priority` and `minutes`. When work no longer fits, lower-priority tasks are cut to a backlog; `run extend` restores them.
+- A hard stop: past 1.5 times its timebox an agent's edits and commands are denied.
+- `backlog add|list`.
+
+### Changed
+- Tasks added mid-run need `--blocker "why"` and are capped (the larger of 3 or 20% of the plan).
+- `changes` reviews past the round limit are refused; the limit is now 2.
+- Raising a limit (`run extend`, `--force`, `--hours 0`) asks you; subagents are refused.
+- `plan --check` shows a schedule instead of 2.4.0's session split. Small one-file requests are no longer nudged towards a team.
+
 ## [2.5.0] - 2026-11-29
 
 ### Added
@@ -149,7 +163,8 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.5.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.1...v2.5.0
 [2.4.1]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...v2.4.0
