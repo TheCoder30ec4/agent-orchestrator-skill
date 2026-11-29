@@ -635,6 +635,9 @@
       "Edit",
       "MultiEdit",
       "NotebookEdit"
+    ],
+    "constraints": [
+      "Fail or request changes only for blockers: a failed acceptance criterion, a real bug or a security hole. List everything else as backlog suggestions"
     ]
   },
   "security-gate": {
@@ -808,7 +811,8 @@
     ],
     "constraints": [
       "Do not trust the author's report; verify it",
-      "Keep the verdict short: only failures need detail"
+      "Keep the verdict short: only failures need detail",
+      "Fail or request changes only for blockers: a failed acceptance criterion, a real bug or a security hole. List everything else as backlog suggestions"
     ]
   }
 }

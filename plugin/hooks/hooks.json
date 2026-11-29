@@ -1,5 +1,9 @@
 {
   "hooks": {
+    "StopFailure": [
+      { "matcher": "rate_limit",
+        "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/orchestrate/scripts/orch.py\" hook stopfailure", "timeout": 10 } ] }
+    ],
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/orchestrate/scripts/orch.py\" hook prompt", "timeout": 10 } ] }
     ],

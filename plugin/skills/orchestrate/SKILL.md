@@ -34,7 +34,7 @@ Reference files (read when needed):
 2. **Smallest effective team.** Every agent must own a distinct deliverable. Never create agents for show.
 3. **Contracts before parallelism.** Parallel agents work against written interface contracts (schemas, types, file layout), never against assumptions.
 4. **Disjoint ownership.** No two agents in the same wave own overlapping files. `ORCH plan` rejects violations.
-5. **Verify, don't trust.** Check every important deliverable (run tests, read the diff) before marking it done.
+5. **Verify, don't trust.** Every code task carries `verify` commands that `task done` runs itself; it refuses on failure. Never weaken, delete or `--accept-unverified` your way past a check without the user asking for it.
 6. **No unauthorized side effects.** No deploys, pushes, publishing, paid external calls or destructive commands without explicit user approval.
 7. **Never modify the orchestration system** (this skill, its scripts and config, user settings) without explicit user approval. A hook enforces this.
 8. Respect the limits in config: `max_agents`, `max_parallel`, `max_depth`, `max_retries`. Shown by `ORCH env`.
@@ -54,10 +54,20 @@ Haiku only works from a precise task: exact files, contracts and acceptance comm
 
 **Skills per agent.** When planning, pick at most 3 skills that fit each agent's job from the skills available to you and put them in the spec's `skills` (they are preloaded in full, so only relevant ones). If none fits, search with the `find-skills` skill, and **ask the user before installing** anything. Code-writing seed roles already carry the `ponycave` discipline (`"discipline": null` turns it off).
 
-**Fit the work to the usage window.** Give every task a `size` (`S` small edit, `M` one component, `L` a large component). Split anything bigger than `L`.
-- `ORCH plan --check` then prints which tasks fit this session and which wait for later ones. Show that split in the plan.
-- If it reports usage unknown or stale, ask the user for the percentage left (from `/usage`) and pass `--left <pct>` to `plan --check` and `task start`.
-- Run only this session's tasks. When `task start` says a task does not fit, stop: report what is done and what is left. Do not use `--force` unless the user says so. The user resumes in a later session.
+## Limits: every run ends
+**Sizing.** Small work (one area, about two files): do it directly with no run, agents or limits, and still check it before you report. More than about 12 tasks: split into milestones, each its own run that ends in something working end to end; the first is a thin end-to-end slice.
+
+**Plan with limits.** Give every task a `size` (`S`, `M`, `L`; split anything bigger) and a `priority`: `must` for the working slice, `should` and `could` for the rest. Override `minutes` where the size default (10, 20, 40) is wrong.
+- `ORCH plan --check` prints the schedule: budget, timebox, due time and what will not fit. **Show it in the plan**; approving the plan approves it.
+- The deadline defaults to the session reset time and the budget to the session % left, both read from `/usage`. If it reports usage unknown, ask the user and pass `--left`. `--hours` sets a different deadline.
+
+**While running.**
+- Put the `due by` time from `task start` in the delegation message. Past the hard stop the agent's edits and commands are blocked.
+- When `task start` cuts tasks, do not fight it: finish what remains, run the wrap-up, report the backlog.
+- **Done means the acceptance criteria and `verify` pass, not "perfect".** Only blockers become tasks (`task add --blocker "why"`: a failed check, real bug or security hole). Everything else: `ORCH backlog add "..."`.
+- Only the user lifts a limit (`run extend`, `--force`). Never ask for it just to keep polishing.
+- Judge only `M`, `L` and `must` tasks; `verify` is enough for the small ones.
+- After each wave, say in one line whether to `/compact` or start a fresh session and resume: your own context is the most expensive part of a long run.
 
 ## Step 0: Orient (every invocation)
 - If `$ARGUMENTS` is `status` or `resume`, or the SessionStart hook reported an unfinished run, go to **Resume**.
@@ -112,6 +122,7 @@ Run this after Phase 1 and before Phase 4. Skip it entirely when no repo is give
 - Choose the architecture. Prefer the existing stack and the simplest components that meet the requirements.
 - Decide the **contracts**: API schema, data models, module and file layout. Usually the first task (architect or you) writes them to files such as `contracts/` that all other agents read.
 - Break the work into tasks. Each task gets one owner agent, explicit inputs, outputs, `depends_on` and `acceptance` criteria.
+- Give every code task `verify` commands that fail when the work is wrong (tests, build, a smoke script). "File exists" is not a check. The commands must run unattended and finish within 10 minutes. List them in the plan: approving the plan approves running them.
 - Find the parallel opportunities: frontend and backend after the contract, docs alongside implementation, QA test design alongside build, research sub-questions in parallel.
 - Add a final **integration** task owned by `orchestrator`: run everything together and check the acceptance criteria.
 
@@ -135,8 +146,8 @@ Present a plan containing:
 1. Objectives and assumptions.
 2. Architecture and contracts.
 3. The team tree (`ORCH plan --check` prints it) with each agent's responsibility.
-4. Task table: id, title, owner, model, size, dependencies, acceptance.
-5. Waves, critical path and the session split.
+4. Task table: id, title, owner, model, size, priority, dependencies, acceptance.
+5. Waves, critical path and the schedule from `plan --check` (due times, what will not fit).
 6. Validation strategy.
 7. A machine-readable block:
 
@@ -156,32 +167,33 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
 - Save the plan to `.claude/orchestrator/plans/<slug>.md` before execution.
 
 ## Phase 5: Execute
-1. `ORCH run init --from-plan <plan file>`. This validates the plan, writes the native agent files into `.claude/agents/`, registers them, creates persistent state and prints each agent's `subagent_type`.
+0. Fix or tell the user about anything `run init` prints as `preflight:` (`ORCH doctor` repeats the check).
+1. `ORCH run init --from-plan <plan file>`. This validates the plan, writes the native agent files into `.claude/agents/`, registers them, creates persistent state and prints each agent's `subagent_type`. Then run `ORCH dashboard --open` and give the user the file path: it is their live view (`ORCH usage` prints the same numbers).
 2. For each wave, in order, until every task is done:
    - Run `ORCH task start <id>` for every task in the wave. It refuses tasks that are already done, blocked, or over the retry limit. (v2: it also records the task's branch.)
    - **Launch all of the wave's agents in a single message** (several Agent tool calls) so they run in parallel. Use `subagent_type: "<orch-run-name>"` and pass the `model` that `task start` printed (retries escalate it). Start each Agent call's `description` with the `agent label` it printed (for example `Machamp: build the API`) so the user can see who is working. Each prompt follows the delegation template in protocol.md: task id, context, contract paths, exact acceptance criteria, ownership reminder, and "end with ORCH_REPORT".
    - Wait for every result. Do not start a dependent task early.
    - For each result:
      - Extract the ORCH_REPORT block.
-     - **Verify it**: delegate to the `judge` (pass it the task, acceptance criteria and changed files). On PASS, run the acceptance commands yourself and check ownership (`git diff --name-only` if it is a git repo); do not read the diff. On FAIL, `task fail`, then retry with the judge's feedback. Without a judge, verify it yourself. (v2: the PR reviewer is the judge.)
+     - **Verify it**: delegate to the `judge` (pass it the task, acceptance criteria and changed files). On PASS, record it: `task done` runs the task's `verify` commands and checks which files really changed; do not read the diff. On FAIL, `task fail`, then retry with the judge's feedback. Without a judge, verify it yourself. (v2: the PR reviewer is the judge.)
      - v2: run the PR loop below before recording the task.
-     - Then record it: `ORCH task done <id> --report - <<'EOF' … EOF`, or `ORCH task fail <id> --reason "..."`.
+     - Then record it: `ORCH task done <id> --report - <<'EOF' … EOF` (add `--cwd <worktree>` if the agent worked in one), or `ORCH task fail <id> --reason "..."`. If `done` refuses, treat it as a failure: do not work around it.
    - Act on `issues`. Route a cross-boundary change request to the owner with `ORCH task add <id> --title ... --agent <owner> --depends-on ...`, then delegate it.
 3. **Failures:**
    - Use `ORCH task retry <id> --reason "<specific feedback>"`, then re-delegate with the feedback and the previous report.
-   - After `max_retries`, stop retrying. Rethink the decomposition, try a different agent or model, or escalate to the user.
+   - After `max_retries`, stop retrying. The task and everything that depends on it move to the backlog automatically; finish the rest and report the backlog.
    - Never mark a failed task done.
 4. **Agent not found.** Claude Code picks up new agent files asynchronously, so spawns right after `run init` often return "Agent type … not found".
    - Don't wait. Delegate the same task immediately to `subagent_type: "general-purpose"`, with a prompt that starts with the exact output of `ORCH agent prompt <name>`, followed by the task message.
    - Pass `model` on that call too, or it silently runs on your own model. Skills are not preloaded this way: tell the agent to load each of its `skills` with the Skill tool first.
    - The `<agent-definition name="…">` header lets the ownership hook recognise the agent, so its boundaries are still enforced.
    - Try the native `subagent_type` again for later waves. It usually loads within a few minutes.
-5. **Isolation:** if the repository is git-backed and a task is risky or experimental, pass `isolation: "worktree"` on the Agent call and merge its branch only after validation.
+5. **Isolation:** pass `isolation: "worktree"` on the Agent call when a task is risky, and **always** for code tasks that run in parallel in the repo flow (they switch branches). `task start` says when. Merge a worktree branch only after validation.
 6. **Agent teams** (only if `ORCH env` shows the flag on and the session is interactive):
    - You may spawn teammates (Agent call with a `name`) and coordinate through SendMessage and the shared task list.
    - Still mirror state into `ORCH task` so the run can be reported and resumed.
    - Otherwise, use subagents as described above.
-7. Show progress after each wave with `ORCH status`.
+7. The user watches the dashboard: after each wave write **one line** in chat (done, next, anything cut or failed). Do not paste status tables.
 
 ## PR loop (v2, per task, only when `git.enabled`)
 Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge` are denied by the Bash guard; use only these commands.
@@ -189,7 +201,7 @@ Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge
 2. **Author**: `git switch -c <branch> <remote>/<base>`, commit with conventional commits plus the trailer `Orch-Task: <run>/<T>`, then `ORCH pr open T` (it pushes and opens the PR; never force-push). Put the commit flags (from `ORCH git identity <agent>` or the `commit with:` line of `task start`) in each author's delegation message; the author commits with `git <commit_flags> commit`, never adds a Claude co-author trailer, and `pr open` returns `identity_warnings` if a commit has another author.
 3. **Reviewer** (a different agent, read-only): reads `gh pr diff`, checks it against the acceptance criteria and contracts, then `ORCH pr review T --verdict approve|changes [--body-file F]`. A `changes` verdict needs actionable comments. Authors cannot review their own PR.
 4. On `changes`, the author fixes and runs `ORCH pr open T` again (it pushes to the same PR and voids the old verdict). Repeat until `approve`.
-5. **Escalation.** `pr review` exits 3 with `escalated: true` once `max_review_rounds` reviews have been posted without approval. Stop and ask the user before any further round.
+5. **Round limit.** `pr review` exits 3 with `escalated: true` at `max_review_rounds` (2). A further `changes` verdict is refused: approve it with the rest in the backlog, or skip the task and tell the user.
 6. **Security gate.** Required checks (`ci`, `codeql`, `orch/review`) must be green; the `security-gate` agent triages code-scanning, Dependabot and secret alerts. Never weaken a check to make it pass.
 7. Poll `ORCH pr status T` (or `--all`) until `gate.ready`. `blocked_by` says what is missing.
 8. `ORCH pr merge T` (main session only). It exits 3 if the gate is not met. If `git.auto_merge` is false it needs `--yes`, which means the user approved this merge. Use `--dry-run` to preview.
@@ -218,9 +230,10 @@ A merge to base starts the generated deploy workflows. Each one waits in GitHub 
 
 ## Resume
 1. `ORCH run list`, then `ORCH status` on the active run, or the one the user names; `ORCH run activate <id>` if needed.
+   - If the deadline has passed, ask the user whether to continue, then `ORCH run extend` (it restores cut tasks).
 2. **Done** tasks are not repeated. `ORCH task start` refuses them.
 3. **In-progress** tasks were interrupted. Inspect what they left on disk.
-   - If the work is complete and verified: `task done` with a report you write based on that inspection (say it was reconstructed).
+   - If the work looks complete: `task done` with a report you write from that inspection (say it was reconstructed). It runs the `verify` commands, so unfinished work is refused.
    - Otherwise: `task retry <id> --reason "interrupted"`, then re-delegate with "continue from current state: inspect existing files first".
 4. Continue the waves from the first ready task.
 

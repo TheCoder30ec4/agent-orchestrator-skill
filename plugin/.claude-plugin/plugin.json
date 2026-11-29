@@ -1,6 +1,6 @@
 {
   "name": "agent-orchestrator-dev",
-  "version": "2.4.0",
+  "version": "2.7.0",
   "description": "Multi-agent orchestration for technical, end-to-end projects: repo-aware PRs, review, security checks and gated deploys. Designs the right team of native subagents, plans dependency waves, tracks resumable state, and auto-activates in Plan Mode.",
   "keywords": [
     "agents",

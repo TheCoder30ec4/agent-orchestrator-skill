@@ -23,8 +23,8 @@ TEAM = [
 ]
 TASKS = [
     {"id": "T1", "title": "Contracts", "agent": "architect", "acceptance": ["valid"]},
-    {"id": "T2", "title": "API", "agent": "api", "depends_on": ["T1"], "acceptance": ["tests"]},
-    {"id": "T3", "title": "UI", "agent": "ui", "depends_on": ["T1"], "acceptance": ["build"]},
+    {"id": "T2", "title": "API", "agent": "api", "depends_on": ["T1"], "acceptance": ["tests"], "verify": ["echo ok"]},
+    {"id": "T3", "title": "UI", "agent": "ui", "depends_on": ["T1"], "acceptance": ["build"], "verify": ["echo ok"]},
     {"id": "T4", "title": "Integrate", "agent": "orchestrator", "depends_on": ["T2", "T3"],
      "acceptance": ["e2e"]},
 ]
@@ -39,7 +39,8 @@ class Base(unittest.TestCase):
         self.cfg = Path(self.tmp.name) / "cfg"
         self.proj.mkdir()
         self.cfg.mkdir()
-        self.env = {"ORCH_PROJECT_DIR": str(self.proj), "CLAUDE_CONFIG_DIR": str(self.cfg)}
+        self.env = {"ORCH_PROJECT_DIR": str(self.proj), "CLAUDE_CONFIG_DIR": str(self.cfg),
+                    "ORCH_NO_USAGE": "1"}  # never call the real `claude` from tests
         self._old = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
 
@@ -295,7 +296,7 @@ class RunTests(Base):
         self.init_run()
         self.assertEqual(self.cli("task", "add", "T9", "--title", "contracts", "--agent", "api")[0], 1)
         self.assertEqual(self.cli("task", "add", "T9", "--title", "Fix UI mismatch", "--agent", "ui",
-                                  "--depends-on", "T3")[0], 0)
+                                  "--depends-on", "T3", "--blocker", "ui calls a missing field")[0], 0)
 
     def test_second_active_run_blocked(self):
         self.init_run()
@@ -458,19 +459,6 @@ class RoutingAndBudgetTests(Base):
         saved = json.loads((self.cfg / "orchestrator" / "limits.json").read_text())
         self.assertEqual(saved["five_hour"]["used_percentage"], 42.4)
 
-    def test_pack_sessions_respects_room_and_dependencies(self):
-        got = orch.pack_sessions(["a", "b", "c", "d"], {"c": ["b"]},
-                                 {"a": 10, "b": 80, "c": 5, "d": 5}, 20, 85)
-        # b does not fit now; c depends on b so it cannot run earlier; d is independent
-        self.assertEqual(got, [["a", "d"], ["b", "c"]])
-
-    def test_plan_check_splits_into_sessions(self):
-        tasks = self.sized(("L", "opus"), ("M", "haiku"), ("M", "haiku"), ("S", None))
-        rc, out, err = self.cli("plan", "--check", self.plan_file(tasks=tasks), "--left", "20")
-        self.assertEqual(rc, 0, err)
-        self.assertIn("Session 1 (now): nothing fits", out)  # T1 needs 45%, all else depends on it
-        self.assertIn("Session 2", out)
-
     def test_plan_rejects_oversized_and_bad_fields(self):
         orch.write_json(self.proj / ".claude" / "orchestrator" / "config.json",
                         {"budget": {"size_pct": {"S": 3, "M": 8, "L": 90}}})
@@ -484,7 +472,6 @@ class RoutingAndBudgetTests(Base):
     def test_unsized_plan_has_no_budget_output(self):
         rc, out, _ = self.cli("plan", "--check", self.plan_file(), "--left", "1")
         self.assertEqual(rc, 0)
-        self.assertNotIn("Session", out)
         self.init_run()
         self.assertEqual(self.cli("task", "start", "T1", "--left", "0")[0], 0)
 
@@ -492,7 +479,8 @@ class RoutingAndBudgetTests(Base):
         self.init_run(tasks=self.sized(("M", "sonnet")))
         rc, _, err = self.cli("task", "start", "T1", "--left", "20")  # 8% needed, 5% free
         self.assertEqual(rc, 1)
-        self.assertIn("next session", err)
+        self.assertIn("cut", err)
+        self.cli("run", "extend", "--left", "100")
         rc, out, err = self.cli("task", "start", "T1", "--left", "20", "--force")
         self.assertEqual(rc, 0, err)
         self.assertIn("model: sonnet", out)
@@ -522,7 +510,7 @@ class RoutingAndBudgetTests(Base):
         w = json.loads((self.cfg / "orchestrator" / "limits.json").read_text())["five_hour"]
         orch.write_json(self.cfg / "orchestrator" / "limits.json",
                         {"ts": time.time() + 1, "five_hour": dict(w, used_percentage=14)})
-        self.cli("task", "done", "T1", "--no-report")
+        self.cli("task", "done", "T1", "--report", "-", stdin=json.dumps(REPORT))
         hist = json.loads((self.cfg / "orchestrator" / "cost_history.json").read_text())
         self.assertEqual(hist, {"haiku:M": [4.0]})
 
@@ -538,7 +526,7 @@ class RoutingAndBudgetTests(Base):
     def test_skills_list_and_discipline_in_agent_file(self):
         team = [dict(TEAM[1], depends_on=[], skills=["ponytail:ponytail", "hallmark"]),
                 {"name": "judge", "extends": "judge"}]
-        tasks = [{"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"]}]
+        tasks = [{"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"], "verify": ["echo ok"]}]
         self.init_run(team=team, tasks=tasks)
         agents = self.proj / ".claude" / "agents"
         api = (agents / "orch-demo-api.md").read_text()
@@ -561,7 +549,7 @@ V2_TEAM = [
     {"name": "guardian", "extends": "main-guardian", "owns": ["backend/**"]},
 ]
 V2_TASKS = [
-    {"id": "T1", "title": "Task CRUD API", "agent": "api", "acceptance": ["tests pass"]},
+    {"id": "T1", "title": "Task CRUD API", "agent": "api", "acceptance": ["tests pass"], "verify": ["echo ok"]},
     {"id": "T2", "title": "Review", "agent": "rev", "depends_on": ["T1"]},
     {"id": "T3", "title": "Integrate", "agent": "orchestrator", "depends_on": ["T2"]},
 ]
@@ -670,7 +658,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.4.0")
+        self.assertEqual(orch.VERSION, "2.7.0")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()
@@ -1121,13 +1109,12 @@ class PrReviewTests(PrBase):
         status = [a for a, _ in self.fake.gh_calls if "statuses" in " ".join(a)][0]
         self.assertIn("context=orch/review", status)
         self.assertIn("state=failure", status)
-        self.assertEqual(self.review("changes")[0], 0)
         rc, out, _ = self.review("changes")
         self.assertEqual(rc, 3)
         o = json.loads(out)
-        self.assertEqual((o["round"], o["escalated"]), (3, True))
+        self.assertEqual((o["round"], o["escalated"]), (2, True))
         pr = self.run_json()["tasks"]["T1"]
-        self.assertEqual((pr["review_rounds"], pr["pr"]["state"], pr["pr"]["escalated"]), (3, "changes_requested", True))
+        self.assertEqual((pr["review_rounds"], pr["pr"]["state"], pr["pr"]["escalated"]), (2, "changes_requested", True))
         rc, out, _ = self.review("approve", body="")  # approve clears the flag
         self.assertEqual(rc, 0)
         self.assertFalse(json.loads(out)["escalated"])
@@ -1149,6 +1136,44 @@ class PrReviewTests(PrBase):
         self.assertTrue(out["dry_run"])
         self.assertFalse([a for a, _ in self.fake.gh_calls if a[:2] == ["pr", "review"]])
         self.assertEqual(self.run_json()["tasks"]["T1"]["review_rounds"], 0)
+
+
+# A real orch.py process with fake gh/git that dawdles between loading and saving run state,
+# so concurrent commands always overlap.
+SLOW_CLI = """
+import json, sys, time
+sys.path[:0] = [{scripts!r}, {tests!r}]
+import orch, test_orch
+fake = test_orch.Fake()
+fake.gh_on("--json headRefOid", json.dumps({{"headRefOid": test_orch.HEAD}}))
+orch.run_gh, orch.run_git = fake.gh, fake.git
+load = orch.Ctx.load_run
+def slow(self, rid=None):
+    run = load(self, rid)
+    time.sleep(0.5)
+    return run
+orch.Ctx.load_run = slow
+sys.exit(orch.main(sys.argv[1:]))
+"""
+
+
+class ConcurrencyTests(V2Base):
+    def test_parallel_commands_keep_every_change(self):
+        pr = {"number": 12, "url": "u", "state": "open", "review": "none", "checks": "none"}
+        self.patch_run(lambda r: [r["tasks"][t].update(pr=dict(pr)) for t in ("T1", "T2")])
+        code = SLOW_CLI.format(scripts=str(SCRIPT.parent), tests=str(ROOT / "tests"))
+        cmds = [["pr", "review", "T1", "--verdict", "approve"],
+                ["pr", "review", "T2", "--verdict", "approve"],
+                ["task", "add", "T9", "--title", "Follow up", "--agent", "api", "--blocker", "bug"]]
+        procs = [subprocess.Popen([sys.executable, "-c", code, *c], stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for c in cmds]
+        for p in procs:
+            out, err = p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 0, err or out)
+        tasks = self.run_json()["tasks"]
+        self.assertIn("T9", tasks)
+        for t in ("T1", "T2"):
+            self.assertEqual((tasks[t]["review_rounds"], tasks[t]["pr"]["review"]), (1, "approved"), t)
 
 
 class PrStatusMergeTests(PrBase):
@@ -1265,7 +1290,7 @@ GH_FLAGS = {
     ("pr", "create"): {"-R", "--base", "--head", "--title", "--body-file", "--draft"},
     ("pr", "review"): {"-R", "--comment", "--approve", "--request-changes", "--body-file"},
     ("pr", "view"): {"-R", "--json"},
-    ("pr", "list"): {"-R", "--state", "--json", "--limit"},
+    ("pr", "list"): {"-R", "--head", "--state", "--json", "--limit"},  # --head: checked with gh pr list --help
     ("pr", "merge"): {"-R", "--squash", "--merge", "--rebase", "--delete-branch", "--match-head-commit", "--body"},
     ("run", "list"): {"-R", "--branch", "--limit", "--json"},
     ("secret", "list"): {"-R", "--env", "--json"},

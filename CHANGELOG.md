@@ -5,6 +5,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-11-29
+
+### Added
+- Live HTML dashboard per run (`dashboard [--open]`): session limit, deadline, progress, tokens, running tasks, plan, tokens by agent, backlog, activity and problems.
+- `usage`: session limit and tokens used by the run, per agent.
+- The dashboard has a terminal look: monospace, boxed panels and text progress bars.
+
+### Changed
+- The skill reports one line per wave in chat instead of status tables.
+
+## [2.6.0] - 2026-11-29
+
+### Added
+- Run deadlines and budgets, read from `/usage`. `plan --check` prints a schedule with due times and what will not fit.
+- Task `priority` and `minutes`. When work no longer fits, lower-priority tasks are cut to a backlog; `run extend` restores them.
+- A hard stop: past 1.5 times its timebox an agent's edits and commands are denied.
+- `backlog add|list`.
+
+### Changed
+- Tasks added mid-run need `--blocker "why"` and are capped (the larger of 3 or 20% of the plan).
+- `changes` reviews past the round limit are refused; the limit is now 2.
+- Raising a limit (`run extend`, `--force`, `--hours 0`) asks you; subagents are refused.
+- `plan --check` shows a schedule instead of 2.4.0's session split. Small one-file requests are no longer nudged towards a team.
+
+## [2.5.0] - 2026-11-29
+
+### Added
+- `verify` commands on tasks. `task done` runs them and refuses unless all pass. Required for code tasks.
+- `doctor` command, also run at `run init`: reports anything that would break a run or turn a protection off.
+- `task done --accept-unverified "reason"` (asks you), `task done --cwd <worktree>`, `task add --verify`.
+- A backlog: tasks that can no longer be done, with their dependents, are listed in `status` and the report.
+- `StopFailure` hook records what was running when a usage limit stopped a turn.
+
+### Changed
+- **Stricter:** plans with unknown keys are rejected; `task done` needs a started task, finished dependencies and a report that says done; `*` in `owns` no longer crosses folders (use `**`).
+- Run agents get a turn limit from their largest task size (S 30, M 60, L 100) unless the spec sets `maxTurns`.
+
+### Fixed
+- Parallel tasks could both own a directory (`backend` and `backend/**`); `..` paths could pass the ownership audit.
+- Ownership denied every edit made inside a git worktree; a run started from a subfolder kept state where hooks did not look.
+- A PR created but not recorded left `pr open` stuck; one damaged `run.json` stopped every command; hook errors were invisible; the state lock could be waited on forever; a failed task left later tasks blocked forever.
+- Read-only GitHub calls are retried on transient errors.
+
+## [2.4.1] - 2026-11-28
+
+### Fixed
+- Concurrent commands no longer lose run state. Two processes (for example two reviewers running `pr review`) could each load `run.json`, change it and save, dropping PR records, verdicts and tasks. State-changing commands now take a per-project file lock, so they run one after another.
+
 ## [2.4.0] - 2026-11-28
 
 ### Added
@@ -125,6 +173,10 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.6.0...v2.7.0
+[2.6.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.5.0...v2.6.0
+[2.5.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.1...v2.5.0
+[2.4.1]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.0...v2.4.1
 [2.4.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v1.0.0...v2.4.0
 [1.0.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/releases/tag/v1.0.0
