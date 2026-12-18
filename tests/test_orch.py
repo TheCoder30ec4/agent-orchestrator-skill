@@ -399,6 +399,13 @@ class RunTests(Base):
         rc, out, _ = self.cli("lessons", "list", "--tag", "web")
         self.assertIn("contracts first", out)
 
+    def test_free_text_after_an_option(self):
+        a = orch.parse_args(["agent", "remove", "--scope", "user", "x", "y"])
+        self.assertEqual(a.names, ["x", "y"])
+        for bad in (["lessons", "add", "--nope", "x"], ["status", "extra"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                orch.parse_args(bad)
+
 
 class HookTests(Base):
     def hook(self, event, payload, extra_env=None):

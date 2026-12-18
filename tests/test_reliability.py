@@ -73,7 +73,7 @@ class NoFalseSuccess(Rel):
 
     def test_f3_code_task_without_verify_is_rejected_by_plan_check(self):
         tasks = [{"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"]}]
-        rc, out, _ = self.cli("plan", "--check", self.plan_file(team=[T.TEAM[1] | {"depends_on": []}], tasks=tasks))
+        rc, out, _ = self.cli("plan", "--check", self.plan_file(team=[{**T.TEAM[1], "depends_on": []}], tasks=tasks))
         self.assertEqual(rc, 1)
         self.assertIn("verify", out)
 

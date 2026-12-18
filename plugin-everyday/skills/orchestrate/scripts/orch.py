@@ -5411,8 +5411,20 @@ def build_parser():
 UNLOCKED = {"env", "plan", "status", "stats", "lessons", "doctor", "dashboard", "usage"}
 
 
+def parse_args(argv=None):
+    """Older Pythons drop free text that follows an option (`lessons add --tag web "text"`): pick it up."""
+    ap = build_parser()
+    a, rest = ap.parse_known_args(argv)
+    field = next((f for f in ("text", "names") if getattr(a, f, None) == []), None)
+    if rest and (field is None or any(x.startswith("-") for x in rest)):
+        ap.error(f"unrecognized arguments: {' '.join(rest)}")
+    if rest:
+        setattr(a, field, rest)
+    return a
+
+
 def main(argv=None):
-    a = build_parser().parse_args(argv)
+    a = parse_args(argv)
     if a.cmd == "task" and a.action == "add" and not (a.title and a.agent):
         print("error: task add needs --title and --agent", file=sys.stderr)
         return 2
