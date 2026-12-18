@@ -35,7 +35,7 @@ import webbrowser
 import zlib
 from pathlib import Path
 
-VERSION = "2.8.0"
+VERSION = "2.9.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = SKILL_DIR.parent.name == "skills" and (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists()
 
