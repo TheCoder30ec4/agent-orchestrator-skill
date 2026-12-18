@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Free text after an option (`lessons add --tag web "text"`) was rejected on older Python versions such as 3.8.
+- The CLI examples in the docs failed in zsh, the default shell on macOS.
 
 ## [2.7.0] - 2026-11-29
 

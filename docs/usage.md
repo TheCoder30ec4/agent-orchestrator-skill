@@ -117,11 +117,11 @@ The main orchestrator starts every ready feature with `feature start`, launches 
 Useful commands:
 
 ```bash
-ORCH="python3 plugin/skills/orchestrate/scripts/orch.py"
-$ORCH feature list                 # slug, status, progress, orchestrator, agents
-$ORCH feature start login          # main only: prints how to launch the orchestrator
-$ORCH feature update T1 --add "write the route" --now "writing the route"   # an agent's own steps
-$ORCH feature done login           # main only: runs the feature's verify commands
+orch() { python3 plugin/skills/orchestrate/scripts/orch.py "$@"; }
+orch feature list                 # slug, status, progress, orchestrator, agents
+orch feature start login          # main only: prints how to launch the orchestrator
+orch feature update T1 --add "write the route" --now "writing the route"   # an agent's own steps
+orch feature done login           # main only: runs the feature's verify commands
 ```
 
 **Plan files.** The run writes `plans/<slug>.md` for each feature and `plans/INDEX.md` in your project root, and keeps them current. They are generated: do not edit them by hand (a hook denies agents; your edits are overwritten). Commit them if you want a record of the plan, or add `plans/` to `.gitignore` if you do not. A file in `plans/` that this tool did not generate is never overwritten: `run init` refuses and asks for another slug.
@@ -148,15 +148,15 @@ To see the page without running agents, see [working on the dashboard](../CONTRI
 The bookkeeping CLI is useful on its own as well:
 
 ```bash
-ORCH="python3 plugin/skills/orchestrate/scripts/orch.py"
-$ORCH env                          # capability report for this environment
-$ORCH plan --check plan.md --mermaid
-$ORCH status --full                # execution report (also written to report.md)
-$ORCH agent validate --all         # lint every agent file, including hand-written ones
-$ORCH stats                        # roles that fail repeatedly, vague definitions
+orch() { python3 plugin/skills/orchestrate/scripts/orch.py "$@"; }
+orch env                          # capability report for this environment
+orch plan --check plan.md --mermaid
+orch status --full                # execution report (also written to report.md)
+orch agent validate --all         # lint every agent file, including hand-written ones
+orch stats                        # roles that fail repeatedly, vague definitions
 ```
 
-Run `$ORCH --help` for the full list of commands.
+Run `orch --help` for the full list of commands.
 
 Example `status` output:
 
