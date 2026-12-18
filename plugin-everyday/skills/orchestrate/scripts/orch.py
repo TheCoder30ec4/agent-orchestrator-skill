@@ -1006,6 +1006,18 @@ def text_list(v):
     return isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v)
 
 
+def flat_reason(ctx):
+    """Why feature orchestrators cannot be created (a subagent cannot start subagents), or None."""
+    env = os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "")
+    if int(ctx.cfg.get("max_depth", 2)) < 2:
+        return f"max_depth is {ctx.cfg.get('max_depth')}: an orchestrator cannot start agents of its own (needs 2)"
+    if env.strip().isdigit() and int(env) < 2:
+        return (
+            f"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH is {env}: an orchestrator cannot start agents of its own (needs 2)"
+        )
+    return None
+
+
 def feature_rules(ctx, plan, agents, rid=None):
     """(errors, warnings, features, {task id: slug}). Declared features are checked; without any,
     one feature is derived per writing agent when config `feature_plans` is on."""
@@ -1085,6 +1097,9 @@ def feature_rules(ctx, plan, agents, rid=None):
                 other = tmap.get(d) if isinstance(d, str) else None
                 if mine and other and other != mine and other not in reach[mine]:
                     errs.append(f"{t.get('id')}: depends on {d} of feature {other}, which {mine} does not depend on")
+        cap = int(ctx.cfg.get("max_agents", 12))
+        if good and not flat_reason(ctx) and len(agents) + len(good) > cap:
+            errs.append(f"{len(agents)} agents plus {len(good)} feature orchestrators is above max_agents ({cap})")
         keys = ("scope", "non_goals", "risks", "depends_on", "acceptance", "verify")
         feats = [
             dict({k: f.get(k) or [] for k in keys}, slug=sl, title=f["title"], goal=f["goal"], derived=False)
@@ -1748,6 +1763,18 @@ def run_events(ctx, rid, tail=None):
     return events
 
 
+def known_name(run, first):
+    """Which team member a first message is for: its `<agent-definition name="...">` first (an orchestrator's
+    message lists its agents' names too), else the longest known name in the text."""
+    names = run.get("names", {})
+    m = re.search(r'<agent-definition name=\\?"([^"\\]+)', first)  # the line is JSON: quotes arrive escaped
+    if m:
+        hit = next((b for b, n in names.items() if n == m.group(1)), None)
+        if hit:
+            return hit
+    return next((b for b, n in sorted(names.items(), key=lambda kv: -len(kv[1])) if n in first), None)
+
+
 def named_in(transcript, run):
     """The team member whose generated name appears in an agent's first message, else None."""
     try:
@@ -1755,7 +1782,7 @@ def named_in(transcript, run):
             first = f.readline()
     except OSError:
         return None
-    return next((b for b, n in sorted(run.get("names", {}).items(), key=lambda kv: -len(kv[1])) if n in first), None)
+    return known_name(run, first)
 
 
 def count_tokens(ctx, run, max_age=10):
@@ -2131,6 +2158,37 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours
     for t in plan["tasks"]:
         if tmap.get(t["id"]) and tmap[t["id"]] not in slugs.setdefault(t["agent"], []):
             slugs[t["agent"]].append(tmap[t["id"]])
+    leads, note = {}, ""
+    declared = [f for f in feats if not f["derived"]]
+    if declared:
+        note = flat_reason(ctx) or ""
+    for f in [] if note else declared:
+        sl = f["slug"]
+        ids = [t["id"] for t in plan["tasks"] if tmap.get(t["id"]) == sl]
+        cli = f'python3 "{Path(__file__).resolve()}"'
+        lead = resolve_spec(
+            ctx,
+            {
+                "name": f"{sl}-lead",
+                "extends": "feature-lead",
+                "objective": f"Deliver the feature `{sl}` ({f['title']}): {f['goal']}",
+                "constraints": [
+                    f"Your feature is `{sl}`; read {ctx.project / PLAN_DIR / sl}.md first. "
+                    f"Your tasks: {', '.join(ids)}.",
+                    f"Run tasks only with `{cli} task start|done|fail|retry TASK` for those ids: "
+                    "other features' tasks are not yours.",
+                    f'Keep your status current: `{cli} feature update {sl} --status in_progress --now "what you do"`, '
+                    "or `--status blocked` when you are stuck.",
+                    "Accepted when: " + "; ".join(f["acceptance"]),
+                ],
+            },
+        )
+        for x in agents:
+            mine = [t for t in plan["tasks"] if t["agent"] == x["name"]]
+            if mine and not x.get("parent") and all(tmap.get(t["id"]) == sl for t in mine):
+                x["parent"] = lead["name"]
+        agents.append(lead)
+        leads[sl] = lead["name"]
     created, warns, names = create_agents(ctx, agents, "run", rid, slugs=slugs) if agents else ([], [], {})
     run = {
         "id": rid,
@@ -2185,7 +2243,9 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours
             for f in feats
         }
         run["feature_order"] = [f["slug"] for f in feats]
-        run["hierarchy"], run["hierarchy_note"] = "nested", ""
+        run["hierarchy"], run["hierarchy_note"] = ("flat" if note else "nested"), note
+        for sl, name in leads.items():
+            run["features"][sl]["lead"] = name
     if "git" in plan:
         run["git"] = {"config": plan["git"]}
     if "deploy" in plan:
@@ -2418,6 +2478,99 @@ def feature_lines(run):
     return out
 
 
+def feature_open(run, slug):
+    """Tasks of the feature that can still be done."""
+    return [
+        k
+        for k in run["order"]
+        if run["tasks"][k].get("feature") == slug
+        and run["tasks"][k]["status"] != "done"
+        and not exhausted_or_dropped(run["tasks"][k])
+    ]
+
+
+def prepare_feature_done(ctx, a):
+    """Before the state lock, like prepare_done: the feature's own verify commands."""
+    a.verification = None
+    run = ctx.load_run(a.run)
+    f = (run.get("features") or {}).get(a.name)
+    if not f or not f.get("verify") or feature_open(run, a.name):
+        return  # cmd_feature reports why
+    results = []
+    for cmd in f["verify"]:
+        results.append(run_command(cmd, str(ctx.project), ctx.cfg.get("verify_timeout", VERIFY_TIMEOUT)))
+        if results[-1]["exit"] != 0:
+            break
+    a.verification = {
+        "commands": list(f["verify"]),
+        "results": results,
+        "ts": now(),
+        "passed": all(r["exit"] == 0 for r in results),
+    }
+
+
+def feature_start(ctx, run, a):
+    slug, f = a.name, run["features"][a.name]
+    waiting = [d for d in f.get("depends_on") or [] if run["features"][d].get("status") not in ("done", "partial")]
+    if waiting:
+        raise OrchError(f"{slug} depends on {', '.join(waiting)}, which must be closed first (`feature done`)")
+    if f.get("status") in ("done", "partial"):
+        raise OrchError(f"{slug} is already closed ({f['status']})")
+    f["status"], f["started"] = "in_progress", f.get("started") or now()
+    agents, lead = run["team"]["agents"], f.get("lead")
+    plan = ctx.project / PLAN_DIR / f"{slug}.md"
+    lines = [f"feature {slug} started", f"plan file: {plan}"]
+    if lead:
+        spec = next(x for x in agents if x["name"] == lead)
+        lines.append(
+            f'launch its orchestrator: subagent_type "{run["names"][lead]}", model {spec.get("model") or "sonnet"}'
+        )
+        poke = poke_names(ctx, agents, run).get(lead)
+        if poke:
+            lines.append(f"agent label: {poke} (start the Agent call's `description` with it)")
+    else:
+        why = run.get("hierarchy_note") or "this feature has no orchestrator"
+        lines.append(f"no feature orchestrator ({why}): the main orchestrator runs this feature itself")
+    lines += [
+        "delegation message:" if lead else "tasks, in order:",
+        f"Run feature `{slug}`: {f['title']}. Goal: {f['goal']}. Read {plan} first. Tasks, in order:",
+    ]
+    for tid in run["order"]:
+        t = run["tasks"][tid]
+        if t.get("feature") == slug:
+            name = run["names"].get(t["agent"], t["agent"])
+            lines.append(
+                f"- {tid} {t['title']}: agent {name}, model {task_model(t, agents) or 'inherit'}, "
+                f"depends on {', '.join(t['depends_on']) or '-'}; "
+                f"accepted when: {'; '.join(map(str, t['acceptance'])) or '-'}"
+            )
+    ctx.save_run(run)
+    ctx.log(run["id"], "feature_start", feature=slug)
+    print("\n".join(lines))
+
+
+def feature_done(ctx, run, a):
+    slug, f = a.name, run["features"][a.name]
+    if f.get("status") in ("done", "partial"):
+        raise OrchError(f"{slug} is already closed ({f['status']})")
+    todo = feature_open(run, slug)
+    if todo:
+        raise OrchError(f"{slug} still has tasks that can be done: {', '.join(todo)}")
+    if f.get("verify"):
+        v = a.verification
+        if not v or v["commands"] != f["verify"]:
+            raise OrchError(f"{slug}: its verify commands were not run; try again")
+        if not v["passed"]:
+            bad = v["results"][-1]
+            raise OrchError(f"{slug}: verify failed (exit {bad['exit']}): {bad['cmd']}\n{bad['output']}")
+        f["verification"] = v
+    ts = feature_tasks(run, slug)
+    f.update(status="done" if all(t["status"] == "done" for t in ts) else "partial", finished=now(), claim=None)
+    ctx.save_run(run)
+    ctx.log(run["id"], "feature_done", feature=slug, status=f["status"])
+    print(f"{slug} {f['status']}")
+
+
 def cmd_feature(ctx, a):
     run = ctx.load_run(a.run)
     feats = run.get("features") or {}
@@ -2440,6 +2593,10 @@ def cmd_feature(ctx, a):
                 True,
             )
         return print("\n".join(feature_lines(run)) or "no features in this run")
+    if a.action in ("start", "done"):
+        if a.name not in feats:
+            raise OrchError(f"unknown feature {a.name!r}")
+        return (feature_start if a.action == "start" else feature_done)(ctx, run, a)
     if not a.name:
         raise OrchError("feature update needs a task id or a feature slug")
     cut = lambda x: " ".join(x.split())[:200]  # noqa: E731
@@ -2524,6 +2681,10 @@ def status_text(ctx, run, full=False):
         out.append(f"| orchestrator | integration / validation | {agent_status(run, 'orchestrator')} |")
     if run.get("features"):
         out += ["", *feature_lines(run)]
+        if run.get("hierarchy") == "flat":
+            out.append(
+                f"Flat mode: no feature orchestrators ({run.get('hierarchy_note')}); the main orchestrator runs them."
+            )
     gaton = git_on(ctx, run)
     out += ["", "| Task | Title | Agent | Status | Attempts | Depends on |", "|---|---|---|---|---|---|"]
     for tid in run["order"]:
@@ -2761,6 +2922,8 @@ def doctor_problems(ctx, run=None):
         problems.append("not a git repository: changed-file checks and worktrees are off")
     if git_cfg(ctx, run).get("enabled") and not shutil.which("gh"):
         problems.append("repo flow is on but gh is not installed")
+    if run and run.get("hierarchy") == "flat":
+        problems.append(f"flat mode, no feature orchestrators: {run.get('hierarchy_note')}")
     problems += [f"recorded {x}" for x in hook_errors(ctx)]
     if not os.environ.get("ORCH_NO_USAGE") and usage_now(ctx)[0] is None:
         problems.append("cannot read usage (`claude -p /usage`): pass --left to plan --check and run init")
@@ -2768,7 +2931,8 @@ def doctor_problems(ctx, run=None):
 
 
 def cmd_doctor(ctx, a):
-    problems = doctor_problems(ctx)
+    rid = ctx.active_id()
+    problems = doctor_problems(ctx, read_json(ctx.run_dir(rid) / "run.json") if rid else None)
     print("\n".join(f"problem: {x}" for x in problems) if problems else "doctor: no problems found")
 
 
@@ -3135,6 +3299,17 @@ def cmd_task(ctx, a):
             raise OrchError(f"{a.id} waits on unfinished dependencies: {', '.join(pend)}")
         if t["attempts"] >= limit:
             raise OrchError(f"{a.id} reached max attempts ({limit}); escalate to the user")
+        if (
+            not a.force
+            and t["agent"] != "orchestrator"
+            and any(not f["derived"] for f in (run.get("features") or {}).values())
+        ):
+            busy = [k for k, x in run["tasks"].items() if x["status"] == "in_progress" and x["agent"] != "orchestrator"]
+            if len(busy) >= int(ctx.cfg.get("max_parallel", 5)):
+                raise OrchError(
+                    f"{len(busy)} agents are already working (max_parallel {ctx.cfg.get('max_parallel', 5)}): "
+                    f"wait for one to finish ({', '.join(busy)}), then start {a.id}"
+                )
         if not a.force:
             cut = enforce_fit(ctx, run, a.left)
             if cut:
@@ -3575,7 +3750,7 @@ def hook_pretool(ctx, p):
                     )
                 ),
             )
-        return bash_guard(ctx, p)
+        return feature_guard(ctx, p) or bash_guard(ctx, p)
     if tool not in WRITE_TOOLS:
         return
     ti = p.get("tool_input") or {}
@@ -3613,7 +3788,9 @@ def hook_pretool(ctx, p):
     if scratch and (path == Path(scratch).resolve() or Path(scratch).resolve() in path.parents):
         return  # the session's own temp space is never project ownership
     rel = project_rel(ctx.project, path)
-    if rel is None:
+    if rel in plan_files(run):
+        reason = f"`{rel}` is generated from run.json: change it with `feature update`, never by hand"
+    elif rel is None:
         reason = f"{path} is outside the project"
     elif denied_by(rel, spec.get("must_not_modify", [])):
         reason = f"`{rel}` is in {base}'s must_not_modify list"
@@ -3650,11 +3827,7 @@ def fallback_identity(ctx, rid, run, p):
             first = f.readline()
     except OSError:
         return None
-    found = None
-    for b, n in sorted(run["names"].items(), key=lambda kv: -len(kv[1])):
-        if n in first:
-            found = b
-            break
+    found = known_name(run, first)
     cache[aid] = found
     write_json(cache_path, cache)
     return found
@@ -5629,7 +5802,40 @@ OPT_VALUES = {
     "--var",
     "--answers",
     "--project",
+    "--now",
+    "--status",
 }
+
+
+def feature_hits(pos, env):
+    """Section 7: what a feature orchestrator or an agent of a run with declared features may run."""
+    who, run = env["who"], env["run"]
+    cmd, act, name = (pos + [None, None, None])[:3]
+    lead = who["lead"]  # the slug this caller is the orchestrator of, or None for an agent
+    tasks, role = run["tasks"], "feature orchestrator" if lead else "agent"
+    deny = None
+    if cmd == "run" and act != "list":
+        deny = "only the main session may change the run"
+    elif cmd == "task":
+        mine = lead and name in tasks and tasks[name].get("feature") == lead
+        if not (act in ("start", "done", "fail", "retry", "skip") and mine):
+            deny = (
+                f"task commands are only for the orchestrator of the task's feature ({lead})"
+                if lead
+                else "agents do not run task commands: the feature orchestrator does"
+            )
+    elif cmd == "feature" and act in ("start", "done"):
+        deny = "only the main session starts and closes features"
+    elif cmd == "feature" and act == "update" and name:
+        if name in tasks:
+            ok = tasks[name].get("feature") == lead if lead else tasks[name]["agent"] == who["base"]
+        else:
+            ok = bool(lead) and name == lead
+        if not ok:
+            deny = f"update only your own {'feature and its tasks' if lead else 'tasks'}"
+    if deny:
+        return [(20, "deny", f"{role} {who['base']}: {deny}")]
+    return []
 
 
 def orch_guard_hits(args, env):
@@ -5644,7 +5850,7 @@ def orch_guard_hits(args, env):
     cmd, act = (pos + [None, None])[:2]
     apply_ = "--apply" in args
     run_id = next((args[k + 1] for k, x in enumerate(args[:-1]) if x == "--run"), None)
-    hits = []
+    hits = feature_hits(pos, env) if env.get("who") else []
     if env["agent"]:
         if (cmd, act) == ("pr", "merge") or (cmd in ("git", "deploy") and act == "plan" and apply_):
             hits.append((6, "deny", "only the orchestrator (main session) may do this, after user approval"))
@@ -5690,6 +5896,43 @@ def guard_hits(cmd, env, depth=0):
             if k is not None:
                 hits += orch_guard_hits(toks[k + 1 :], env)
     return hits
+
+
+def feature_guard(ctx, p):
+    """Guards for agents of a run with features, whether or not the repo flow is on. True when it answered."""
+    agent = p.get("agent_type")
+    rid = ctx.active_id()
+    run = read_json(ctx.run_dir(rid) / "run.json") if rid else None
+    if not agent or not run or not run.get("features"):
+        return False
+    base = next((b for b, n in run["names"].items() if n == agent), None) or fallback_identity(ctx, rid, run, p)
+    if base is None:
+        return False
+    cmd = (p.get("tool_input") or {}).get("command") or ""
+    reason = None
+    plans = [f for f in plan_files(run) if f in cmd]
+    quiet = re.sub(r"[0-9&]?>\s*/dev/null|[0-9]?>&[0-9]", "", cmd)  # hiding errors is not writing a file
+    if plans and re.search(r"(>|\bsed\b.*\s-\w*i|\btee\b|\bmv\b|\bcp\b|\brm\b|\bperl\b.*-\w*i|\bdd\b)", quiet):
+        reason = f"{plans[0]} is generated: change it with `feature update`, never by hand"
+    elif any(not f["derived"] for f in run["features"].values()):
+        lead = next((s for s, f in run["features"].items() if f.get("lead") == base), None)
+        env = {
+            "agent": agent,
+            "who": {"base": base, "lead": lead},
+            "run": run,
+            "cwd": str(ctx.project),
+            "base": "",
+            "cur": lambda d: "",
+            "caller": lambda run_id=None: None,  # PR rules are bash_guard's job
+            "task_agent": lambda tid, run_id=None: None,
+        }
+        hits = [h for h in guard_hits(cmd, env) if h[0] == 20]
+        reason = hits[0][2] if hits else None
+    if not reason:
+        return False
+    ctx.log(rid, "feature_guard_denied", agent=agent, command=cmd)
+    hook_output("PreToolUse", permissionDecision="deny", permissionDecisionReason=f"agent-orchestrator: {reason}")
+    return True
 
 
 def bash_guard(ctx, p):
@@ -5849,7 +6092,7 @@ def build_parser():
     s.add_argument("--create-tasks", action="store_true")
 
     s = sub.add_parser("feature", help="update|list: feature plans, steps and what each agent is doing")
-    s.add_argument("action", choices=["update", "list"])
+    s.add_argument("action", choices=["update", "list", "start", "done"])
     s.add_argument("name", nargs="?", help="task id or feature slug (update)")
     s.add_argument("--run")
     s.add_argument("--status", choices=["in_progress", "blocked", "done"])
@@ -5935,6 +6178,8 @@ def main(argv=None):
         }[a.cmd]
         if a.cmd == "task" and a.action == "done":
             prepare_done(ctx, a)
+        if a.cmd == "feature" and a.action == "done":
+            prepare_feature_done(ctx, a)
         free = a.cmd in UNLOCKED or (a.cmd == "feature" and a.action == "list")
         with contextlib.nullcontext() if free else locked(ctx.orch / ".lock"):
             before = None if free else (getattr(a, "run", None) or ctx.active_id())

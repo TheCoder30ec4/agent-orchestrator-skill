@@ -12,7 +12,7 @@ TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS), str(TESTS.parent / "plugin/skills/orchestrate/scripts")]
 import orch  # noqa: E402
 import test_orch as T  # noqa: E402
-from test_reliability import PASS, Rel  # noqa: E402
+from test_reliability import FAIL, PASS, Rel  # noqa: E402
 
 TEAM = [
     {"name": "api", "extends": "backend", "owns": ["backend/**"]},
@@ -136,12 +136,12 @@ class Files(F):
         for want in ("# Login", "Status: **not started**", "0/1 tasks", "## Goal", "Users sign in", "## Scope", "- form",
                      "## Not included", "- sso", "- [ ] T1: Login API [api]", "## Depends on", "- (none)",
                      "## Accepted when", "- sign in works", "## Risks", "- lockout", "## Agents",
-                     "| Agent | Role | Started | Status | Working on | Last update |", "| orchestrator |"):  # fmt: skip
+                     "| Agent | Role | Started | Status | Working on | Last update |", "| orch-demo-login-lead | feature orchestrator |"):  # fmt: skip
             self.assertIn(want, text)
         self.assertIn("- [login](login.md)", self.plan_text("reports"))
         index = (self.proj / PLANS / "INDEX.md").read_text()
         self.assertTrue(index.startswith(orch.MARKER))
-        self.assertIn("| [Login](login.md) | not started | 0/1 | main orchestrator |", index)
+        self.assertIn("| [Login](login.md) | not started | 0/1 | orch-demo-login-lead |", index)
         self.assertIn("| [Reports](reports.md) | not started | 0/1 |", index)
 
     def test_changes_are_written_after_commands(self):
@@ -329,7 +329,7 @@ class Update(F):
 
     def test_list_and_status(self):
         rc, out, err = self.cli("feature", "list")
-        self.assertIn("| login | not started | 0/1 | - | api |", out)
+        self.assertIn("| login | not started | 0/1 | orch-demo-login-lead | api |", out)
         self.assertEqual(self.listing()["reports"]["total"], 1)
         text = self.cli("status")[1]
         self.assertIn("| Feature | Status | Progress |", text)
@@ -419,6 +419,245 @@ class Compatibility(F):
         rc, out, err = self.cli("task", "done", "T1", "--report", "-", stdin=json.dumps(rep))
         self.assertEqual(rc, 0, err)
         self.assertNotIn("outside", out)
+
+
+class Leads(F):
+    def setcfg(self, **kw):
+        orch.write_json(self.proj / ".claude/orchestrator/config.json", kw)
+
+    def test_every_feature_gets_a_lead_that_parents_its_agents(self):
+        self.ok_init()
+        run = self.run_json()
+        specs = {a["name"]: a for a in run["team"]["agents"]}
+        self.assertEqual(
+            {s: f["lead"] for s, f in run["features"].items()}, {"login": "login-lead", "reports": "reports-lead"}
+        )
+        self.assertEqual((specs["api"]["parent"], specs["ui"]["parent"]), ("login-lead", "reports-lead"))
+        self.assertEqual(specs["login-lead"]["extends"], "feature-lead")
+        self.assertNotIn("owns", specs["login-lead"])
+        lead = (self.proj / ".claude/agents/orch-demo-login-lead.md").read_text()
+        self.assertIn("orch-demo-api", lead.split("You lead sub-agents")[1])
+        self.assertIn('tools: "Agent', lead)
+        self.assertEqual(run["hierarchy"], "nested")
+
+    def test_agent_used_by_several_features_has_no_parent_and_derived_has_no_lead(self):
+        team = TEAM + [{"name": "rev", "extends": "reviewer"}]
+        tasks = TASKS + [
+            {"id": "T3", "title": "Review a", "agent": "rev", "feature": "login", "depends_on": ["T1"], "acceptance": ["z"]},
+            {"id": "T4", "title": "Review b", "agent": "rev", "feature": "reports", "depends_on": ["T2"], "acceptance": ["z"]},
+        ]  # fmt: skip
+        self.ok_init(tasks=tasks, team=team)
+        specs = {a["name"]: a for a in self.run_json()["team"]["agents"]}
+        self.assertNotIn("parent", {k: v for k, v in specs["rev"].items() if v})
+        self.assertEqual(specs["api"]["parent"], "login-lead")
+
+    def test_derived_features_get_no_lead(self):
+        self.ok_init(features=None, tasks=[{k: v for k, v in t.items() if k != "feature"} for t in TASKS])
+        run = self.run_json()
+        self.assertEqual({f["lead"] for f in run["features"].values()}, {None})
+        self.assertNotIn("api-lead", run["names"])
+
+    def test_flat_mode_is_announced_everywhere(self):
+        for kw, env in (({"max_depth": 1}, None), ({}, "1")):
+            with self.subTest(kw=kw, env=env):
+                self.setUp()
+                old = os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH")
+                if env:
+                    os.environ["CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"] = env
+                try:
+                    self.setcfg(**kw)
+                    out = self.ok_init()
+                    self.assertIn("flat mode", out)
+                    self.assertIn("needs 2", out)
+                    run = self.run_json()
+                    self.assertEqual(run["hierarchy"], "flat")
+                    self.assertIn("needs 2", run["hierarchy_note"])
+                    self.assertEqual({f["lead"] for f in run["features"].values()}, {None})
+                    self.assertFalse((self.proj / ".claude/agents/orch-demo-login-lead.md").exists())
+                    self.assertIn("Flat mode", self.cli("status")[1])
+                    self.assertIn("flat mode", self.cli("doctor")[1])
+                    start = self.cli("feature", "start", "login")[1]
+                    self.assertIn("the main orchestrator runs this feature itself", start)
+                    self.assertIn("needs 2", start)
+                finally:
+                    if old is None:
+                        os.environ.pop("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", None)
+                    else:
+                        os.environ["CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"] = old
+
+    def test_leads_count_towards_max_agents(self):
+        self.setcfg(max_agents=3)
+        rc, out = self.cli("plan", "--check", self.fplan())[:2]
+        self.assertEqual(rc, 1)
+        self.assertIn("2 agents plus 2 feature orchestrators is above max_agents (3)", out)
+        self.setcfg(max_agents=3, max_depth=1)  # flat: no leads, so it fits
+        self.assertEqual(self.cli("plan", "--check", self.fplan())[0], 0)
+
+    def test_feature_start_waits_for_dependencies_and_prints_the_launch(self):
+        self.ok_init()
+        rc, out, err = self.cli("feature", "start", "reports")
+        self.assertEqual(rc, 1)
+        self.assertIn("depends on login", err)
+        rc, out, err = self.cli("feature", "start", "login")
+        self.assertEqual(rc, 0, err)
+        for want in ('subagent_type "orch-demo-login-lead"', "model sonnet", "agent label:", "plan file:",
+                     "login.md", "- T1 Login API: agent orch-demo-api", "accepted when: x"):  # fmt: skip
+            self.assertIn(want, out)
+        self.assertEqual(self.listing()["login"]["status"], "in progress")
+        self.start()
+        self.done()
+        self.assertEqual(self.cli("feature", "done", "login")[0], 0)
+        self.assertEqual(self.cli("feature", "start", "reports")[0], 0)
+
+    def test_feature_done_checks_tasks_and_verify(self):
+        feats = [dict(FEATS[0], verify=[FAIL])]
+        self.ok_init(features=feats, tasks=[TASKS[0]])
+        rc, out, err = self.cli("feature", "done", "login")
+        self.assertEqual(rc, 1)
+        self.assertIn("still has tasks that can be done: T1", err)
+        self.start()
+        self.done()
+        rc, out, err = self.cli("feature", "done", "login")
+        self.assertEqual(rc, 1)
+        self.assertIn("verify failed", err)
+        self.assertEqual(self.run_json()["features"]["login"]["status"], "pending")
+        feats[0]["verify"] = [PASS]
+        orch.write_json(self.proj / "x", {})
+        run = self.run_json()
+        run["features"]["login"]["verify"] = [PASS]
+        orch.write_json(self.proj / ".claude/orchestrator/runs/demo/run.json", run)
+        rc, out, err = self.cli("feature", "done", "login")
+        self.assertEqual((rc, out.strip()), (0, "login done"), err)
+        self.assertEqual(self.listing()["login"]["status"], "done")
+        self.assertEqual(self.cli("feature", "done", "login")[0], 1)
+
+    def test_feature_done_is_partial_when_a_task_was_cut(self):
+        self.ok_init(tasks=[TASKS[0]], features=[FEATS[0]])
+        run = self.run_json()
+        run["tasks"]["T1"]["status"] = "skipped"
+        orch.write_json(self.proj / ".claude/orchestrator/runs/demo/run.json", run)
+        self.assertEqual(self.cli("feature", "done", "login")[0], 0)
+        self.assertEqual(self.listing()["login"]["status"], "partial")
+
+    def test_max_parallel_counts_working_agents_not_leads(self):
+        self.setcfg(max_parallel=1)
+        tasks = [TASKS[0], dict(TASKS[1], depends_on=[])]
+        self.ok_init(tasks=tasks)
+        self.start("T1")  # the two leads wait: only T1 counts
+        rc, out, err = self.cli("task", "start", "T2")
+        self.assertEqual(rc, 1)
+        self.assertIn("wait for one to finish", err)
+        self.done("T1")
+        self.assertEqual(self.cli("task", "start", "T2")[0], 0)
+
+    def test_old_plan_without_features_is_not_limited(self):
+        self.setcfg(max_parallel=1, feature_plans=False)
+        tasks = [{k: v for k, v in t.items() if k != "feature"} for t in (TASKS[0], dict(TASKS[1], depends_on=[]))]
+        self.ok_init(features=None, tasks=tasks)
+        self.start("T1")
+        self.assertEqual(self.cli("task", "start", "T2")[0], 0)
+
+    def done(self, tid="T1"):
+        rc, out, err = self.cli("task", "done", tid, "--report", "-", stdin=json.dumps(dict(T.REPORT, task=tid)))
+        self.assertEqual(rc, 0, err)
+
+    def test_plan_files_of_this_run_only_are_ignored_for_ownership(self):
+        self.ok_init()
+        run = self.run_json()
+        self.assertEqual(orch.outside_ownership(run, "T1", ["plans/notes.md", "plans/login.md"]), ["plans/notes.md"])
+
+
+class Guards(F):
+    LEAD, API, REP = "orch-demo-login-lead", "orch-demo-api", "orch-demo-reports-lead"
+
+    def setUp(self):
+        super().setUp()
+        self.ok_init()
+
+    def hook(self, payload):
+        res = subprocess.run(
+            [sys.executable, str(T.SCRIPT), "hook", "pretool"],
+            input=json.dumps(dict(payload, cwd=str(self.proj))),
+            capture_output=True,
+            text=True,
+            env=dict(os.environ),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return json.loads(res.stdout)["hookSpecificOutput"] if res.stdout.strip() else None
+
+    def run_as(self, agent, cmd, **kw):
+        return self.hook({"tool_name": "Bash", "agent_type": agent, "tool_input": {"command": cmd}, **kw})
+
+    def orch(self, *args):
+        return f'python3 "{T.SCRIPT}" ' + " ".join(args)
+
+    def denied(self, agent, *args, **kw):
+        out = self.run_as(agent, self.orch(*args), **kw)
+        self.assertIsNotNone(out, args)
+        self.assertEqual(out["permissionDecision"], "deny", args)
+        return out["permissionDecisionReason"]
+
+    def allowed(self, agent, *args, **kw):
+        self.assertIsNone(self.run_as(agent, self.orch(*args), **kw), args)
+
+    def test_lead_manages_only_its_own_feature(self):
+        for args in (("task", "start", "T1"), ("task", "done", "T1"), ("task", "fail", "T1"), ("task", "retry", "T1"),
+                     ("task", "skip", "T1"), ("feature", "update", "login", "--now", "x"),
+                     ("feature", "update", "T1", "--now", "x"), ("backlog", "add", "later"), ("status",),
+                     ("feature", "list"), ("run", "list")):  # fmt: skip
+            self.allowed(self.LEAD, *args)
+        for args in (("task", "start", "T2"), ("task", "done", "T2"), ("task", "add", "T9", "--title", "x", "--agent", "api"),
+                     ("feature", "start", "login"), ("feature", "done", "login"), ("feature", "update", "reports"),
+                     ("feature", "update", "T2", "--now", "x"), ("run", "close"), ("run", "extend")):  # fmt: skip
+            self.denied(self.LEAD, *args)
+        out = self.run_as(self.LEAD, f"bash -c '{self.orch('task', 'start', 'T2')}'")
+        self.assertEqual(out["permissionDecision"], "deny")
+
+    def test_agent_updates_only_its_own_tasks(self):
+        for args in (("feature", "update", "T1", "--add", "a", "b"), ("status",), ("feature", "list"), ("run", "list")):
+            self.allowed(self.API, *args)
+        for args in (("feature", "update", "T2", "--now", "x"), ("feature", "update", "login", "--now", "x"),
+                     ("task", "start", "T1"), ("task", "done", "T1"), ("feature", "start", "login"),
+                     ("feature", "done", "login"), ("run", "close")):  # fmt: skip
+            self.denied(self.API, *args)
+
+    def test_main_session_is_not_limited(self):
+        for args in (("task", "start", "T2"), ("feature", "done", "login"), ("run", "close")):
+            self.assertIsNone(self.hook({"tool_name": "Bash", "tool_input": {"command": self.orch(*args)}}))
+
+    def test_generated_plan_files_cannot_be_edited_by_agents(self):
+        for tool, ti in (
+            ("Write", {"file_path": str(self.proj / "plans/login.md")}),
+            ("Edit", {"file_path": "plans/INDEX.md"}),
+        ):
+            out = self.hook({"tool_name": tool, "agent_type": self.API, "tool_input": ti})
+            self.assertEqual(out["permissionDecision"], "deny")
+            self.assertIn("feature update", out["permissionDecisionReason"])
+        self.assertIsNone(
+            self.hook({"tool_name": "Write", "agent_type": self.API, "tool_input": {"file_path": "backend/x.py"}})
+        )
+        out = self.run_as(self.API, "echo x >> plans/login.md")
+        self.assertIn("feature update", out["permissionDecisionReason"])
+        for cmd in ("cat plans/login.md", "cat plans/login.md 2>/dev/null", "cat plans/login.md 2>&1 | head"):
+            self.assertIsNone(self.run_as(self.API, cmd), cmd)
+        self.assertIsNotNone(self.run_as(self.API, "echo x 2>/dev/null > plans/login.md"))
+
+    def test_pr_commands_do_not_crash_the_hook(self):
+        # a crashed hook lets the command through, so the PR rules after it would be skipped
+        for args in (("pr", "review", "T1", "--verdict", "approve"), ("pr", "open", "T1")):
+            self.allowed(self.API, *args)
+        self.assertFalse((self.proj / ".claude/orchestrator/hook_errors.log").exists())
+
+    def test_fallback_identity_reads_the_agent_definition_first(self):
+        tdir = Path(self.tmp.name) / "transcripts" / "sess"
+        (tdir / "subagents").mkdir(parents=True)
+        first = f'Your siblings: {self.LEAD}, {self.REP}. <agent-definition name="{self.API}">...'
+        (tdir / "subagents" / "agent-abc.jsonl").write_text(json.dumps({"message": {"content": first}}) + "\n")
+        extra = {"agent_id": "abc", "transcript_path": str(tdir) + ".jsonl"}
+        self.denied("general-purpose", "task", "start", "T1", **extra)  # an agent, not the lead
+        self.allowed("general-purpose", "feature", "update", "T1", **extra)
+        run = self.run_json()
+        self.assertEqual(orch.named_in(tdir / "subagents" / "agent-abc.jsonl", run), "api")
 
 
 if __name__ == "__main__":
