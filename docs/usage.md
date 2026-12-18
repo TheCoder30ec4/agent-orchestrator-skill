@@ -190,7 +190,7 @@ The VS Code extension shares `~/.claude/settings.json`, plugins, skills and hook
 
 ## Approved issues and the contributor team
 
-Optional. It is off unless the approved plan has an `issues` block. It is not offered in the everyday plugin. It has not been used in live runs yet, so review everything it produces.
+Optional. It is off unless the approved plan has an `issues` block. It is not offered in the everyday plugin. It has had one live run so far, on three issues of this repository, so review everything it produces.
 
 **Approve an issue.** Add the label `agent-ok` to an open issue on GitHub. If the title or body is edited after the label was added, the approval is cancelled until the issue is labelled again. Comments are never read.
 
