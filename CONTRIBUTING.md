@@ -12,6 +12,7 @@ Thanks for helping improve agent-orchestrator. Everyone taking part must follow 
 - [Branches and pull requests](#branches-and-pull-requests)
 - [Commit style](#commit-style)
 - [Running tests](#running-tests)
+- [Transcript samples](#transcript-samples)
 - [Working on the dashboard](#working-on-the-dashboard)
 - [Releasing (maintainers)](#releasing-maintainers)
 
@@ -133,6 +134,23 @@ python3 -m unittest tests.test_dashboard.DashboardTests.test_text_from_agents_is
 ```
 
 Add tests next to the code they cover. Logic in `orch.py` and the hooks goes in `tests/test_orch.py`, or in the closest `tests/test_*.py` file for the dashboard, limits, reliability and variants. `tests/test_docs.py` checks that links, heading anchors and `make` targets in the docs exist, so run `make test` after you edit any `.md` file. The test tiers are described in [architecture](docs/architecture.md#testing).
+
+## Transcript samples
+
+Token counts and the safety check for fallback agents read Claude Code's transcript files. That format is not documented and can change. `tests/fixtures/transcripts/` holds short, invented samples in the same shape: a main session file, a subagent file, and a file with a renamed usage field. `tests/test_dashboard.py` (`SampleTranscriptTests`) runs the counting on them, so a format change fails `make test`.
+
+To record a new sample:
+
+1. Copy the lines you need from a real transcript, a session `.jsonl` and its `<session>/subagents/agent-*.jsonl`, into a scratch folder outside the repo. Keep only a few lines per file.
+2. Replace all personal content. Keep the shape: the field names, the `usage` objects, the `message.id` and `timestamp` fields, and the `<agent-definition name="...">` tag.
+   - prompts, replies, tool inputs and outputs: `PLACEHOLDER_...` text
+   - paths, `cwd`, project names, user names, host names: `/PLACEHOLDER/project`
+   - session, agent and tool ids: made-up values such as `00000000-0000-4000-8000-...`
+   - numbers may be real; they are not personal, but use small values
+3. Check that nothing personal is left. `tests/test_dashboard.py` fails on `/Users/` or `/home/` in a sample. Search the copy for your name, your company, email addresses and tokens too.
+4. Put the file under `tests/fixtures/transcripts/` and add a test that states the totals you expect by hand.
+
+Never commit a real transcript as it is. It contains your prompts, paths and file contents.
 
 ## Working on the dashboard
 

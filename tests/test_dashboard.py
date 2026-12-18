@@ -1,6 +1,7 @@
 """Phase 3: the live dashboard and token counting."""
 
 import json
+import shutil
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -258,6 +259,74 @@ class TokenTests(Board):
     def test_no_transcripts_says_unavailable(self):
         self.start()
         self.assertIn("unavailable", self.page())
+
+
+class SampleTranscriptTests(Board):
+    """Runs the counting on recorded-shape samples (tests/fixtures/transcripts), so a format change shows up here."""
+
+    FIXTURES = TESTS / "fixtures" / "transcripts"
+
+    def setUp(self):
+        super().setUp()
+        self.samples = Path(self.tmp.name) / "transcripts"
+        shutil.copytree(self.FIXTURES, self.samples)
+
+    def register(self, main):
+        self.start()
+        self.cli("task", "start", "T1")
+        self.hook(
+            "subagent",
+            {
+                "hook_event_name": "SubagentStart",
+                "agent_id": "a1b2c3d4",
+                "agent_type": "orch-demo-w",
+                "transcript_path": str(main),
+            },
+        )
+        ctx = orch.Ctx()
+        run = ctx.load_run()
+        run["clock"] = {"start": 0}  # the samples are dated 2026-01-01
+        for h in run["tasks"]["T1"]["history"]:  # so the task has to run then too
+            h["ts"] = "2026-01-01T10:00:00+0000"
+        return ctx, run
+
+    def test_samples_contain_no_personal_paths(self):
+        for path in self.FIXTURES.rglob("*.jsonl"):
+            text = path.read_text()
+            self.assertNotIn("/Users/", text, path)
+            self.assertNotIn("/home/", text, path)
+
+    def test_sample_session_counts_match_hand_totals(self):
+        ctx, run = self.register(self.samples / "session-sample.jsonl")
+        got = orch.count_tokens(ctx, run, max_age=0)
+        manager = got["by_agent"]["manager"]
+        self.assertEqual(manager["input"], 320)  # 120 + 200, each message counted once
+        self.assertEqual(manager["cache_write"], 500)
+        self.assertEqual(manager["cache_read"], 8200)
+        self.assertEqual(manager["output"], 140)  # last copy of the repeated message: 60 + 80
+        self.assertEqual(manager["total"], 9160)
+        self.assertEqual(got["by_agent"]["w"]["total"], 1070)  # the subagent sample, credited to its role
+        self.assertEqual(got["by_task"]["T1"], 1070)
+        self.assertEqual(got["total"]["total"], 10230)
+
+    def test_sample_subagent_is_identified_by_its_agent_definition(self):
+        ctx, run = self.register(self.samples / "session-sample.jsonl")
+        sub = self.samples / "session-sample" / "subagents" / "agent-a1b2c3d4.jsonl"
+        self.assertEqual(orch.named_in(sub, run), "w")
+        found = orch.fallback_identity(
+            ctx, run["id"], run, {"agent_id": "a1b2c3d4", "transcript_path": str(self.samples / "session-sample.jsonl")}
+        )
+        self.assertEqual(found, "w")
+
+    def test_unknown_format_is_unavailable_not_wrong(self):
+        # the sample renames output_tokens: no number may be shown, not a total built from the other fields
+        ctx, run = self.register(self.samples / "unknown-format.jsonl")
+        got = orch.count_tokens(ctx, run, max_age=0)
+        self.assertFalse(got["available"])
+        self.assertEqual(got["total"]["total"], 0)
+        rc, out, err = self.cli("usage")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("unavailable", out)
 
 
 if __name__ == "__main__":
