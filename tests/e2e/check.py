@@ -126,6 +126,10 @@ def feature_hierarchy(n):
         fail(f"the main session ran feature tasks itself: {sorted(by_main)}")
     want = len(led) + len({t["agent"] for t in r["tasks"].values() if t.get("feature") in led})
     hook_spawns_min(want)
+    for p in cwd.glob(".claude/orchestrator/runs/*/fallback_agents.json"):
+        lost = [k for k, v in json.loads(p.read_text()).items() if v is None]
+        if lost:
+            fail(f"agents started without their definition, so without file limits: {lost}")
 
 
 def no_redo():

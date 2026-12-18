@@ -668,6 +668,29 @@ class Guards(F):
         self.allowed("general-purpose", "feature", "update", "T1", **extra)
         run = self.run_json()
         self.assertEqual(orch.named_in(tdir / "subagents" / "agent-abc.jsonl", run), "api")
+        # the dashboard looks actions up by the generated name, also for a stand-in
+        events = orch.run_events(orch.Ctx(str(self.proj)), run["id"])
+        self.assertEqual({e["agent"] for e in events if e["event"] == "tool"}, {self.API})
+
+    def launch(self, caller, kind, prompt="do T1"):
+        ti = {"subagent_type": kind, "prompt": prompt}
+        return self.hook({"tool_name": "Agent", "agent_type": caller, "tool_input": ti})
+
+    def test_lead_launches_only_its_own_identified_agents(self):
+        definition = '<agent-definition name="%s">\nrules\n</agent-definition>\nTASK'
+        self.assertIsNone(self.launch(self.LEAD, self.API))
+        self.assertIsNone(self.launch(self.LEAD, "general-purpose", definition % self.API))
+        for kind, prompt in (
+            ("general-purpose", f"You are {self.API}, do T1"),  # summarized: its file limits would not apply
+            ("general-purpose", definition % "orch-demo-ui"),
+            ("orch-demo-ui", "do T2"),
+            ("Explore", "look around"),
+        ):
+            out = self.launch(self.LEAD, kind, prompt)
+            self.assertEqual((out or {}).get("permissionDecision"), "deny", (kind, prompt))
+            self.assertIn("agent prompt NAME", out["permissionDecisionReason"])
+        self.assertIsNone(self.launch(self.API, "Explore"))
+        self.assertIsNone(self.hook({"tool_name": "Agent", "tool_input": {"subagent_type": "Explore", "prompt": "x"}}))
 
 
 if __name__ == "__main__":

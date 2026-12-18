@@ -3932,6 +3932,9 @@ def record_activity(ctx, p):
     note_transcript(ctx, rid, p.get("transcript_path"))
     if not agent:
         return
+    run = read_json(ctx.run_dir(rid) / "run.json") or {}
+    if run.get("names") and agent not in run["names"].values():  # a general-purpose stand-in: log who it really is
+        agent = run["names"].get(fallback_identity(ctx, rid, run, p), agent)
     ti = p.get("tool_input") or {}
     if tool == "Bash":
         words = (ti.get("command") or "").split()
@@ -3967,6 +3970,8 @@ def hook_pretool(ctx, p):
                 ),
             )
         return feature_guard(ctx, p) or bash_guard(ctx, p)
+    if tool in ("Agent", "Task"):
+        return launch_guard(ctx, p)
     if tool not in WRITE_TOOLS:
         return
     ti = p.get("tool_input") or {}
@@ -6112,6 +6117,34 @@ def guard_hits(cmd, env, depth=0):
             if k is not None:
                 hits += orch_guard_hits(toks[k + 1 :], env)
     return hits
+
+
+def launch_guard(ctx, p):
+    """A feature orchestrator starts only its own feature's agents, and a stand-in (general-purpose) must carry the
+    agent's generated definition: without it nobody can tell who it is, so its file limits would not apply."""
+    agent, rid = p.get("agent_type"), ctx.active_id()
+    run = read_json(ctx.run_dir(rid) / "run.json") if agent and rid else None
+    if not run or not run.get("features"):
+        return
+    base = next((b for b, n in run["names"].items() if n == agent), None) or fallback_identity(ctx, rid, run, p)
+    slug = next((s for s, f in run["features"].items() if base and f.get("lead") == base), None)
+    if not slug:
+        return
+    ti = p.get("tool_input") or {}
+    own = [run["names"].get(b, b) for b in feature_agents(run, slug)]
+    m = re.search(r'<agent-definition name="([^"]+)"', ti.get("prompt") or "")
+    if ti.get("subagent_type") in own or (m and m.group(1) in own):
+        return
+    ctx.log(rid, "launch_denied", agent=base, subagent_type=ti.get("subagent_type"))
+    hook_output(
+        "PreToolUse",
+        permissionDecision="deny",
+        permissionDecisionReason=(
+            f"agent-orchestrator: start only the agents of feature {slug}: {', '.join(own)}. If that agent type is not "
+            f'found, use general-purpose with a prompt that starts with the exact, complete output of `python3 "'
+            f'{Path(__file__).resolve()}" agent prompt NAME` (do not summarize it), then the task message.'
+        ),
+    )
 
 
 def feature_guard(ctx, p):

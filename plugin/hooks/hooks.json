@@ -15,6 +15,8 @@
       { "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/orchestrate/scripts/orch.py\" hook pretool", "timeout": 10 } ] },
       { "matcher": "Bash",
+        "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/orchestrate/scripts/orch.py\" hook pretool", "timeout": 10 } ] },
+      { "matcher": "Agent|Task",
         "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/orchestrate/scripts/orch.py\" hook pretool", "timeout": 10 } ] }
     ],
     "SubagentStart": [

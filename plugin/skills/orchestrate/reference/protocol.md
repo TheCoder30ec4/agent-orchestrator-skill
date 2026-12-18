@@ -143,6 +143,8 @@ Enforced by the PreToolUse hook for agents of a run with declared features, also
 | feature orchestrator | `task start\|done\|fail\|retry\|skip` and `feature update` in its own feature; `backlog add`; read-only commands | the same on another feature's tasks; `task add`, `feature start\|done`, every `run` action except `list` |
 | agent | `feature update` on its own tasks; read-only commands; its `pr` rights | every `task` action, `feature start\|done`, updates of other tasks or features, every `run` action except `list` |
 
+A feature orchestrator may start only its own feature's agents: by their generated type, or as `general-purpose` with a prompt that contains the full output of `agent prompt NAME`. A summary is refused, because the hook could not tell who that agent is.
+
 Any agent of the run is denied direct edits to a generated plan file. Fallback agents are recognised by the `<agent-definition name="...">` header first. Guards fail open on internal errors: they stop accidents, not intent.
 
 ## Delegation message template (the Agent tool `prompt`)

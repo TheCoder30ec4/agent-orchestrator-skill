@@ -12,7 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Generated plan files `plans/<slug>.md` and `plans/INDEX.md` in the project root, rewritten after every change. Agents may not edit them, and a file this tool did not generate is never replaced.
 - Config `feature_plans` (dev plugin true, everyday plugin false): a plan without `features` gets one derived feature and plan file per writing agent, with no orchestrator.
 - Flat mode: when `max_depth` or `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` is below 2, no feature orchestrators are created and the main orchestrator runs the features itself.
-- Guards: feature orchestrators may run only their own feature's tasks; agents only `feature update` on their own tasks.
+- Guards: feature orchestrators may run only their own feature's tasks and start only its agents; agents only `feature update` on their own tasks.
 - The dashboard has a section per feature: the feature, its agents (click one to see what it is working on) and its plan.
 - For contributors: a Makefile (`make check` runs everything CI runs), lint and format settings, CI on Python 3.8 and 3.14, a code of conduct, a pull request template and `scripts/demo_dashboard.py`.
 
