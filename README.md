@@ -21,7 +21,7 @@ You describe a task. Claude sizes the work and designs the **smallest effective 
 
 There is no fixed team. A CSV script gets zero or one helper. A full-stack app gets an architect plus API, UI, schema, DevOps and QA agents. A research report gets researchers, a fact-checker and a writer. When no seed role fits, Claude invents a new specialization.
 
-![The live dashboard for one run: session limit, deadline and progress at the top, the running agents in the middle, and the task plan below. The data is invented.](docs/assets/dashboard.png)
+![The live dashboard for one run: deadline, progress, session limit and tokens at the top, then one feature with its orchestrator, its three agents, one of them opened to show its current work, and the feature's plan. The data is invented.](docs/assets/dashboard.png)
 
 *The live dashboard (made from invented data).*
 
