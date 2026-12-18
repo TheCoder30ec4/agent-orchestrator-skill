@@ -110,6 +110,22 @@ Final report  (orch.py status --full → report.md, run close)
 
 The orchestrator is the main session, not a separate agent. Only the main session can talk to you and approve plans. Agents do not talk to each other. They report to the orchestrator. See [architecture](docs/architecture.md) for the details.
 
+## Features and the hierarchy
+
+For work with several separate deliverables, the plan is split into features, each with a goal, acceptance criteria and its own agents. One feature orchestrator runs and checks each feature, so the main session stays lean.
+
+```
+you
+└── main orchestrator          the only one that talks to you
+    ├── login-lead             feature orchestrator: runs and checks one feature
+    │   ├── login-api          agents: one task each
+    │   └── login-ui
+    └── reports-lead
+        └── reports-api
+```
+
+Each feature gets a generated plan in `plans/<slug>.md`, plus `plans/INDEX.md`, and a section in the dashboard. If nesting is switched off, the main orchestrator runs the features itself (flat mode). Small work still gets no team. See [usage](docs/usage.md#features-and-feature-orchestrators).
+
 ## What stops a run going wrong
 
 - **No false "done".** `task done` runs each task's `verify` commands. It refuses if one fails, if the task was never started, or if the report does not say done.
@@ -124,7 +140,7 @@ These are guards, not guarantees. A weak `verify` command still passes weak work
 
 | Page | What is in it |
 |---|---|
-| [Usage](docs/usage.md) | Install options and auto-update, the CLI, Plan Mode, authorizing spawns, the dashboard, VS Code, Desktop, claude.ai |
+| [Usage](docs/usage.md) | Install options and auto-update, the CLI, Plan Mode, authorizing spawns, features, the dashboard, VS Code, Desktop, claude.ai |
 | [Configuration](docs/configuration.md) | Global and project config, custom roles, limits and budgets |
 | [GitHub flow](docs/github-flow.md) | Repo setup, PR loop, deploy, agent commit identity, Pokemon names, avatars |
 | [Architecture](docs/architecture.md) | Agent generation, communication, state, repo layout, extending, testing |

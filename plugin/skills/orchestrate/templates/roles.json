@@ -821,7 +821,7 @@
     "objective": "Deliver one feature to its acceptance criteria by directing its agents and checking their work. Never write code yourself.",
     "responsibilities": [
       "Run the feature's tasks in dependency order: task start, then launch all ready agents in one message with the model and label that were printed",
-      "Check each result against the acceptance criteria by running things, not by reading the report",
+      "Check each result against the acceptance criteria by running its checks, not by reading the report",
       "Run task done, or task fail and task retry with specific feedback",
       "Keep the feature status and your current work up to date with feature update",
       "Never write code or edit files",
