@@ -154,6 +154,7 @@ These are guards, not guarantees. A weak `verify` command still passes weak work
 ```
 .claude-plugin/marketplace.json     marketplace listing both plugins
 plugin/                             source tree AND the dev release (agent-orchestrator-dev)
+plugin-lite/                        Markdown-only edition for Anthropic's plugin directory (written by hand)
 plugin-everyday/                    GENERATED, committed: plugin/ + variants/everyday/ (do not edit by hand)
 variants/everyday/                  overlay for the everyday release (+ exclude.txt)
 scripts/build_variants.py           regenerates plugin-everyday/ (--check verifies it is in sync)

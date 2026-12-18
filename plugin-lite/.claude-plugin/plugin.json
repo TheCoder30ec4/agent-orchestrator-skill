@@ -1,0 +1,10 @@
+{
+  "name": "agent-orchestrator-lite",
+  "version": "1.0.0",
+  "description": "Splits a big task into features and runs a small team of subagents for it, with clear file ownership, independent checks and plan files you can read. Instructions only: no hooks, scripts or servers.",
+  "keywords": ["agents", "orchestration", "subagents", "planning", "multi-agent"],
+  "license": "MIT",
+  "author": { "name": "TheCoder30ec4", "url": "https://github.com/TheCoder30ec4" },
+  "homepage": "https://github.com/TheCoder30ec4/agent-orchestrator-skill",
+  "repository": "https://github.com/TheCoder30ec4/agent-orchestrator-skill"
+}

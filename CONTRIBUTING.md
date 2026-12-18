@@ -51,6 +51,7 @@ claude --plugin-dir "$PWD/plugin-everyday"    # the everyday plugin
 - `plugin/skills/orchestrate/scripts/orch.py` is the one CLI. It uses the standard library only.
 - `plugin/skills/orchestrate/SKILL.md` is the workflow. `plugin/hooks/hooks.json` registers the hooks.
 - `variants/everyday/` is the overlay for the everyday release.
+- `plugin-lite/` is written by hand and has its own version. Anthropic's plugin directory refuses hooks, scripts and commands from authors without Verified status, so it may hold only Markdown, its manifest, the license and the icon. `tests/test_directory_edition.py` checks this.
 - `plugin-everyday/` is **generated** from `plugin/` and `variants/`. Never edit it by hand. Run `make build` and commit the result.
 - `install.py` installs the plugin. `scripts/` has the build script and dashboard tools.
 - `tests/` has the unit tests. `tests/e2e/` has live tests that cost tokens.
