@@ -32,7 +32,7 @@ import webbrowser
 import zlib
 from pathlib import Path
 
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = SKILL_DIR.parent.name == "skills" and (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists()
 
@@ -677,7 +677,8 @@ def render_agent(ctx, spec, name, scope, rid, children=None, names=None, slugs=N
             "\n## Your feature plan\nRead "
             + ", ".join(f"`{ctx.project / PLAN_DIR / x}.md`" for x in slugs)
             + " first. Keep it current with these commands "
-            "(TASK is the task id in your message; steps are numbered from 1):\n"
+            "(TASK is the task id in your message; steps are numbered from 1; write the command out each time, "
+            "a shell variable holding all of it fails in zsh):\n"
             f'- add steps: `{orch} feature update TASK --add "first step" "second step"`\n'
             f"- tick finished steps: `{orch} feature update TASK --check 1 2`\n"
             f'- say what you are doing: `{orch} feature update TASK --now "what you do"`, '
