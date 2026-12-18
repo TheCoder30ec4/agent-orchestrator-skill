@@ -60,6 +60,8 @@ Progress is tasks done out of all tasks in the feature. A claim never counts as 
 
 Written by `run init`, and again after every command that changes the run (next to the existing dashboard write in `main`):
 
+In the project root (not under `.claude/`), so people can find and commit them:
+
 - `plans/<slug>.md`: title, status and progress, goal, scope, not included, tasks as a checklist (a box per task, ticked only when the task is done, with its steps below it), depends on, accepted when, risks, then `## Agents`: a table with one row per agent (the orchestrator first): name, role, started, status, working on, last update.
 - `plans/INDEX.md`: a table of this run's features (link, status, progress, orchestrator), then links to generated plans of earlier runs.
 
