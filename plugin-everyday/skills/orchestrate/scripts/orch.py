@@ -4303,6 +4303,7 @@ def issue_take(ctx, a):
     mine = [k for k in tasks if re.fullmatch(r"I\d+", k)]
     if len(mine) >= iss["max_per_run"]:
         raise OrchError(f"this run already took {len(mine)} issue(s), its limit (max_per_run)")
+    a.agent = next((b for b, n in run["names"].items() if n == a.agent), a.agent)  # the full name works too
     if a.agent not in iss["contributors"]:
         raise OrchError(f"--agent must be one of {', '.join(iss['contributors'])}")
     openi = [k for k in mine if tasks[k]["status"] != "done" and not exhausted_or_dropped(tasks[k])]

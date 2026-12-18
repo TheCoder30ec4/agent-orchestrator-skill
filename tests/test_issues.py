@@ -582,7 +582,8 @@ class TeamTake(Team):
         self.init_team(dict(BLOCK, max_per_run=2))
         self.patch(lambda r: r["tasks"]["T1"].update(status="done"))
         self.one()
-        self.take(12, owns=("backend/a/**",))
+        self.take(12, "orch-team-contributor-1", owns=("backend/a/**",))  # the full agent name works too
+        self.assertEqual(self.tjson()["tasks"]["I12"]["agent"], "contributor-1")
         self.assertIn("already in this run", self.take(12, owns=("backend/a/**",), rc=1))
         self.assertIn("still working", self.take(13, owns=("backend/b/**",), rc=1))
         self.assertIn("overlaps", self.take(13, "contributor-2", owns=("backend/**",), rc=1))
