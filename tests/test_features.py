@@ -531,6 +531,10 @@ class Leads(F):
         self.assertEqual(self.listing()["login"]["status"], "done")
         self.assertEqual(self.cli("feature", "done", "login")[0], 1)
 
+    def test_agent_whose_tasks_were_all_cut_is_not_done(self):
+        self.assertEqual(orch.agents_shown([{"status": "skipped"}]), "skipped")
+        self.assertEqual(orch.agents_shown([{"status": "skipped"}, {"status": "done"}]), "done")
+
     def test_feature_done_is_partial_when_a_task_was_cut(self):
         self.ok_init(tasks=[TASKS[0]], features=[FEATS[0]])
         run = self.run_json()

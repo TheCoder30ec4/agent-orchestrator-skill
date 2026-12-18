@@ -1842,32 +1842,61 @@ def short(n):
 
 # ------------------------------------------------------------------ dashboard
 
-# A terminal look, so always dark. Colour only backs up the symbol and word of each status.
+# A terminal look, so always dark. Colour only backs up a word: every status and every failure is also written out.
 DASH_CSS = """
-:root{color-scheme:dark;--bg:#0b0e0c;--panel:#0f1411;--ink:#c8e6c9;--dim:#7f9a86;--line:#2c4433;
---accent:#5fd7ff;--ok:#5fff87;--bad:#ff6b6b;--warn:#ffd75f}
-*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--ink);
-font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
-main{max-width:1100px;margin:auto}h1{font-size:15px;margin:0;color:var(--ok)}
-header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.prompt{color:var(--dim);margin-bottom:6px}.prompt b{color:var(--ok)}
-.cursor{display:inline-block;width:.6em;height:1.1em;vertical-align:text-bottom;background:var(--ok);
-animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}
-@media (prefers-reduced-motion:reduce){.cursor{animation:none}}
-.grid{display:grid;column-gap:12px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+/* Hallmark · shape: app screen · genre: modern-minimal · theme: Terminal (by request)
+ * nav: none, an in-page feature list · signature: one section per feature, agents opening onto their work
+ * states: no features, not started, running with a blocked agent, finished, flat mode, numbers unavailable
+ * axes: dark/mono/chromatic-green · posture: committed · contrast: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P4 H4 E4 S4 R4 V4 · weakest: V, the layers differ only by order, kept on purpose */
+/* Hallmark · exception font (no gate): system monospace stack in --mono, no web font, no network request */
+/* Hallmark · exception red (no gate): --bad marks failures, always beside a word */
+/* Hallmark · dismissed 69 · a clock time repeats as each agent and activity line reports its own event */
+:root{color-scheme:dark;--bg:#0b0e0c;--panel:#0f1411;--hover:#17211b;--ink:#c8e6c9;--dim:#8aa591;--line:#2c4433;
+--accent:#5fd7ff;--ok:#5fff87;--bad:#ff7b7b;--warn:#ffd75f;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}html,body{overflow-x:clip}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:14px/1.55 var(--mono);caret-color:var(--ok);
+scrollbar-color:var(--line) var(--bg)}::selection{background:var(--line)}
+main{max-width:1100px;margin:auto;overflow-wrap:anywhere}
+h1{font-size:18px;margin:0;text-wrap:balance;color:var(--ok);font-weight:600;min-width:0}
+h2{font-size:16px;margin:0 0 4px;text-wrap:balance;color:var(--accent);font-weight:600}
+h3{font-size:14px;margin:0 0 4px;color:var(--ink);font-weight:600}
+h4{font-size:14px;margin:8px 0 2px;font-weight:600}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;flex-wrap:wrap}
+a{color:var(--accent);text-underline-offset:.2em}
+a:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));
+gap:8px 24px;margin:12px 0 0}.facts div{min-width:0}
+.facts dt{color:var(--dim);font-size:13px}.facts dd{margin:0}.big{font-weight:700;color:var(--ok)}
+progress{appearance:none;-webkit-appearance:none;display:block;width:100%;max-width:240px;height:6px;border:0;
+background:var(--line);color:var(--ok)}
+progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--ok)}
+progress::-moz-progress-bar{background:var(--ok)}
+section{margin-top:24px;padding:12px;color:var(--ink);background:var(--panel);border:1px solid var(--line)}
+.grid{display:grid;column-gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
 .grid>*{min-width:0}
-.card,section{position:relative;background:var(--panel);border:1px solid var(--line);
-padding:16px 12px 10px;margin-top:18px}
-h2{position:absolute;top:-10px;left:8px;margin:0;padding:0 6px;background:var(--bg);color:var(--accent);
-font-size:12px;font-weight:600;text-transform:uppercase}h2::before{content:"[ "}h2::after{content:" ]"}
-.big{font-size:20px;font-weight:700;color:var(--ok)}
 .dim{color:var(--dim)}.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.run{color:var(--accent)}
-.bar{color:var(--ok);white-space:pre;overflow:hidden;margin:2px 0}.bar i{font-style:normal;color:var(--line)}
+.layer{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.feature>.layer:first-of-type{border:0;margin:0;padding:0}
+.head{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:baseline}
+details{border-top:1px solid var(--line)}
+summary{display:flex;flex-wrap:wrap;gap:0 16px;align-items:baseline;min-height:44px;padding:8px 4px;cursor:pointer}
+summary::before{content:"+";color:var(--accent);width:1ch}details[open]>summary::before{content:"-"}
+summary:hover{background:var(--hover)}
+summary:active,a:active{background:var(--line)}summary .who{font-weight:600}summary .st{margin-left:auto}
+.work{padding:0 4px 12px 24px}
+dl.f{display:grid;grid-template-columns:minmax(0,9em) minmax(0,1fr);gap:2px 12px;margin:4px 0 0}
+dl.f dt{color:var(--dim)}dl.f dd{margin:0}
+ul{margin:0;padding:0;list-style:none}li::before{content:"> ";color:var(--dim)}
+ul.steps li::before,ul.plain li::before{content:""}ul ul{padding-left:4ch}
+.tick{color:var(--dim)}.vh{position:absolute;left:-9999px}
 .scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}
-th,td{text-align:left;padding:3px 8px;white-space:nowrap}tbody tr:hover{background:#17211b}
-th{color:var(--dim);font-weight:400;text-transform:uppercase;border-bottom:1px dashed var(--line)}
-td.t{white-space:normal;min-width:180px}ul{margin:0;padding:0;list-style:none;overflow-wrap:anywhere}
-li::before{content:"> ";color:var(--dim)}p{margin:6px 0 0}
+th,td{text-align:left;padding:4px 8px;white-space:nowrap}tbody tr:hover{background:var(--hover)}
+th{color:var(--dim);font-weight:400;border-bottom:1px dashed var(--line)}
+td.t{white-space:normal;min-width:180px}p{margin:8px 0 0}
+@media (max-width:600px){dl.f{grid-template-columns:minmax(0,1fr)}dl.f dd{margin-bottom:4px}summary .st{margin-left:0}
+.work{padding-left:8px}}
 """
 STATE = {
     "done": ("✓", "done", "ok"),
@@ -1876,8 +1905,18 @@ STATE = {
     "pending": ("○", "waiting", "dim"),
     "ready": ("○", "ready", "dim"),
     "blocked": ("‖", "blocked", "warn"),
-    "skipped": ("–", "skipped", "dim"),
+    "skipped": ("-", "skipped", "dim"),
     "cut": ("✂", "cut", "warn"),
+}
+# the colour of the words the shared status functions return
+SHOWN_TONE = {
+    "done": "ok",
+    "partial": "warn",
+    "blocked": "bad",
+    "in progress": "run",
+    "in progress, awaiting check": "warn",
+    "not started": "dim",
+    "skipped": "dim",
 }
 
 
@@ -1885,13 +1924,141 @@ def e(value):
     return html.escape(str(value), quote=True)
 
 
-def bar(fraction, width=24):
-    full = round(width * max(0, min(1, fraction)))
-    return f'<div class="bar">[{"█" * full}<i>{"░" * (width - full)}</i>]</div>'
+def bar(fraction, label="progress"):
+    return f'<progress value="{max(0, min(1, fraction)):.3f}" max="1" aria-label="{e(label)}"></progress>'
 
 
-def card(title, big, *rest):
-    return f'<div class="card"><h2>{e(title)}</h2><div class="big">{big}</div>{"".join(rest)}</div>'
+def shown_span(word):
+    return f'<span class="{SHOWN_TONE.get(word, "dim")}">{e(word)}</span>'
+
+
+def fact(label, big, *rest):
+    return f'<div><dt>{e(label)}</dt><dd><span class="big">{big}</span>{"".join(rest)}</dd></div>'
+
+
+def dash_id(slug, i):
+    """A slug is checked before it becomes an id; anything else gets a number."""
+    return slug if isinstance(slug, str) and SLUG_RE.fullmatch(slug) else f"feature-{i}"
+
+
+def render_agent_row(ctx, run, slug, base, shared):
+    """One agent of one feature as a native <details>. Its body is what that agent is working on."""
+    pokes, roles, tokens, last, t0, minutes_of = shared
+    ts = [(k, t) for k in run["order"] for t in [run["tasks"][k]] if t.get("feature") == slug and t["agent"] == base]
+    name = run["names"].get(base, base)
+    name = f"{pokes[base]} {name}" if base in pokes else name
+    key = f"{run['id']}/{slug}/{base}"
+    action = last.get(run["names"].get(base))
+    did = f"{action['what']} at {action['ts'][11:19]}" if action else "none recorded yet"
+    owns = next((x.get("owns", []) for x in run["team"]["agents"] if x["name"] == base), [])
+    body = [
+        '<dl class="f">'
+        f"<dt>last action</dt><dd>{e(did)}</dd>"
+        f"<dt>files it owns</dt><dd>{e(', '.join(owns)) if owns else 'none, it only reads'}</dd></dl>"
+    ]
+    for k, t in ts:
+        steps = t.get("steps") or []
+        minutes, box = minutes_of(t), task_minutes(ctx, t)
+        spent_text = f"{minutes:.0f} of {box:.0f} min" if minutes is not None else f"none yet, limit {box:.0f} min"
+        if t.get("verification"):
+            checks = f"ran, {len(t['verification'].get('results') or [])} passed"
+        elif t.get("unverified"):
+            checks = f"skipped: {t['unverified']}"
+        else:
+            checks = f"not run yet, {len(t['verify'])} defined" if t.get("verify") else "none defined"
+        body.append(
+            f"<h4>{e(k)} {e(t['title'])} {shown_span(task_shown(t))}</h4>"
+            '<dl class="f">'
+            f"<dt>now</dt><dd>{e(t['now']) if t.get('now') else 'nothing said yet'}"
+            f"{' at ' + e(clock_time(t.get('now_ts'))) if t.get('now') and t.get('now_ts') else ''}</dd>"
+            "<dt>steps</dt><dd>"
+            + (
+                '<ul class="steps">'
+                + "".join(
+                    f'<li><span class="tick" aria-hidden="true">[{"x" if s.get("done") else " "}]</span> '
+                    f'<span class="vh">{"done" if s.get("done") else "to do"}: </span>{e(s.get("text"))}</li>'
+                    for s in steps
+                )
+                + "</ul>"
+                if steps
+                else "none yet"
+            )
+            + "</dd>"
+            f"<dt>time</dt><dd>{e(spent_text)}</dd>"
+            f"<dt>model</dt><dd>{e(task_model(t, run['team']['agents']) or '-')}</dd>"
+            f"<dt>tokens</dt><dd>{e(short(tokens['by_task'][k])) if k in tokens['by_task'] else 'unavailable'}</dd>"
+            f"<dt>checks</dt><dd>{e(checks)}</dd></dl>"
+        )
+    state = agents_shown([t for _, t in ts])
+    return (
+        f'<details data-key="{e(key)}"><summary><span class="who">{e(name)}</span>'
+        f'<span class="dim">{e(roles.get(base, ""))}</span><span class="st">{shown_span(state)}'
+        f'</span></summary><div class="work">{"".join(body)}</div></details>'
+    )
+
+
+def render_feature(ctx, run, slug, i, shared):
+    """The page's signature: the feature on top, its agents in the middle, its plan at the bottom."""
+    f, pokes = run["features"][slug], shared[0]
+    sid = dash_id(slug, i)
+    done, total = feature_progress(run, slug)
+    lead = feature_lead(run, slug)
+    since = clock_time(f.get("now_ts") or 0) if f.get("now_ts") else (f.get("started") or "")[11:16]
+    if lead:
+        poke = pokes.get(f.get("lead"))
+        doing = f"{e(f['now'])}, since {e(since)}" if f.get("now") else "nothing said yet"
+        orch_line = f"orchestrator {e((poke + ' ') if poke else '')}{e(lead)}, now: {doing}"
+    else:
+        orch_line = "no orchestrator, the main orchestrator runs this feature"
+    agents = feature_agents(run, slug)
+    rows = "".join(render_agent_row(ctx, run, slug, b, shared) for b in agents) or '<p class="dim">no agents yet</p>'
+
+    def items(xs):
+        return "<ul>" + "".join(f"<li>{e(x)}</li>" for x in xs) + "</ul>" if xs else '<span class="dim">none</span>'
+
+    checklist = "".join(
+        f'<li><span class="tick" aria-hidden="true">[{"x" if t["status"] == "done" else " "}]</span> '
+        f'<span class="vh">{"done" if t["status"] == "done" else "to do"}: </span>{e(k)} {e(t["title"])} '
+        f'<span class="dim">{e(t["agent"])}</span>'
+        + (
+            '<ul class="steps">'
+            + "".join(
+                f'<li><span class="tick" aria-hidden="true">[{"x" if s.get("done") else " "}]</span> '
+                f'<span class="vh">{"done" if s.get("done") else "to do"}: </span>{e(s.get("text"))}</li>'
+                for s in t.get("steps") or []
+            )
+            + "</ul>"
+            if t.get("steps")
+            else ""
+        )
+        + "</li>"
+        for k in run["order"]
+        for t in [run["tasks"][k]]
+        if t.get("feature") == slug
+    )
+    path = f"{PLAN_DIR}{slug}.md"
+    try:
+        there = bool(SLUG_RE.fullmatch(str(slug))) and (ctx.project / PLAN_DIR / f"{slug}.md").is_file()
+    except OSError:
+        there = False
+    file_note = (
+        f'<span class="dim">{e(path)}</span>'
+        if there
+        else f'<span class="bad">plan file missing:</span> <span class="dim">{e(path)}, plan shown from the run</span>'
+    )
+    deps = ", ".join(f.get("depends_on") or [])
+    return f"""<section class="feature" id="{e(sid)}" aria-labelledby="h-{e(sid)}">
+<div class="layer"><h2 id="h-{e(sid)}">{e(f["title"])}</h2>
+<div class="head"><span>status {shown_span(feature_shown(run, slug))}</span><span>{done}/{total} tasks done</span>
+{bar(done / max(1, total), f"{done} of {total} tasks done")}</div>
+<p>{e(f["goal"])}</p><p class="dim">{orch_line}</p></div>
+<div class="layer"><h3>Agents</h3>{rows}</div>
+<div class="layer"><h3>Plan</h3><dl class="f"><dt>goal</dt><dd>{e(f["goal"])}</dd>
+<dt>scope</dt><dd>{items(f.get("scope"))}</dd><dt>not included</dt><dd>{items(f.get("non_goals"))}</dd>
+<dt>tasks</dt><dd><ul class="plain">{checklist}</ul></dd>
+<dt>depends on</dt><dd>{e(deps) if deps else '<span class="dim">none</span>'}</dd>
+<dt>accepted when</dt><dd>{items(f.get("acceptance"))}</dd><dt>risks</dt><dd>{items(f.get("risks"))}</dd>
+<dt>plan file</dt><dd>{file_note}</dd></dl></div></section>"""
 
 
 def render_dashboard(ctx, run):
@@ -1910,6 +2077,8 @@ def render_dashboard(ctx, run):
     cut = [k for k in run["order"] if tasks[k].get("cut")]
     late = [k for k in running if tasks[k].get("due_ts") and t0 > tasks[k]["due_ts"]]
     deadline = clock_.get("deadline")
+    features = run.get("features") or {}
+    slugs = [s for s in run.get("feature_order") or list(features) if s in features]
 
     if deadline and t0 > deadline:
         health = ("bad", "✗ past the deadline")
@@ -1919,33 +2088,33 @@ def render_dashboard(ctx, run):
         health = ("warn", f"! cut: {', '.join(cut)}")
     else:
         health = ("ok", "✓ on track")
-    cards = [
-        card(
-            "Session limit",
-            f"{used:.0f}% used" if used is not None else "unavailable",
-            bar((used or 0) / 100),
-            f'<div class="dim">{e(f"week {week:.0f}%" if week is not None else why)}</div>',
-        ),
-        card(
+    facts = [
+        fact(
             "Deadline",
             e(clock_time(deadline)) if deadline else "none",
-            f'<div class="dim" data-deadline="{int(deadline)}"></div>' if deadline else "",
-            f'<div class="{health[0]}">{e(health[1])}</div>',
+            f' <span class="dim" data-deadline="{int(deadline)}"></span>' if deadline else "",
+            f' <span class="{health[0]}">{e(health[1])}</span>',
         ),
-        card(
+        fact(
             "Progress",
             f"{done} of {len(tasks)} done",
-            bar(done / max(1, len(tasks))),
-            f'<div class="dim">{len(running)} running · {len(cut)} cut · {len(run.get("backlog", []))} backlog · '
-            f"added {sum(bool(t.get('added')) for t in tasks.values())}/{clock_.get('max_added', '-')}</div>",
+            f' <span class="dim">{len(running)} running, {len(cut)} cut, {len(run.get("backlog", []))} backlog, '
+            f"added {sum(bool(t.get('added')) for t in tasks.values())}/{clock_.get('max_added', '-')}</span>",
+            bar(done / max(1, len(tasks)), f"{done} of {len(tasks)} tasks done"),
         ),
-        card(
+        fact(
+            "Session limit",
+            f"{used:.0f}% used" if used is not None else "unavailable",
+            f' <span class="dim">{e(f"week {week:.0f}%" if week is not None else why)}</span>',
+            bar((used or 0) / 100, "session limit used"),
+        ),
+        fact(
             "Tokens this run",
             e(short(tokens["total"]["total"])) if tokens["available"] else "unavailable",
-            f'<div class="dim">{e(short(tokens["total"]["output"]))} output · '
-            f"{e(short(tokens['total']['cache_read']))} cache read</div>"
+            f' <span class="dim">{e(short(tokens["total"]["output"]))} output, '
+            f"{e(short(tokens['total']['cache_read']))} cache read</span>"
             if tokens["available"]
-            else '<div class="dim">no transcript seen yet</div>',
+            else ' <span class="dim">no transcript seen yet</span>',
         ),
     ]
 
@@ -1953,10 +2122,21 @@ def render_dashboard(ctx, run):
     problems += [f"{k}: UNVERIFIED ({tasks[k]['unverified']})" for k in run["order"] if tasks[k].get("unverified")]
     problems += [f"{k}: {w}" for k in run["order"] for w in tasks[k].get("ownership_warnings", [])]
     problems += [f"{k}: failed" for k in run["order"] if tasks[k]["status"] == "failed"]
+    problems += [
+        f"{k}: blocked, its agent says so"
+        for k in run["order"]
+        if task_shown(tasks[k]) == "blocked" and tasks[k]["status"] == "in_progress"
+    ]
+    problems += [f"feature {s}: blocked" for s in slugs if feature_shown(run, s) == "blocked"]
+    if run.get("hierarchy") == "flat":
+        problems.insert(
+            0,
+            f"flat mode, no feature orchestrators: {run.get('hierarchy_note') or 'depth limit'}. Main runs them.",
+        )
 
     def who(t):
         poke = pokes.get(t["agent"])
-        return f"{poke} · {t['agent']}" if poke else t["agent"]
+        return f"{poke} {t['agent']}" if poke else t["agent"]
 
     def spent(t):
         minutes = None
@@ -1974,8 +2154,10 @@ def render_dashboard(ctx, run):
     for k in run["order"]:
         t = tasks[k]
         icon, word, tone = STATE["cut" if t.get("cut") else view[k]]
+        if t["status"] == "in_progress" and task_shown(t) != "in progress":  # a claim of blocked or done
+            icon, word, tone = "", task_shown(t), SHOWN_TONE[task_shown(t)]
         minutes, box = spent(t), task_minutes(ctx, t)
-        used_time = "–" if minutes is None else f"{minutes:.0f}"
+        used_time = "-" if minutes is None else f"{minutes:.0f}"
         timing = f"{used_time}/{box:.0f}m" if t.get("due_ts") or minutes is None else f"{used_time}m"
         waits = ", ".join(d for d in t["depends_on"] if tasks[d]["status"] != "done")
         pr = f"#{t['pr']['number']} {t['pr']['state']}" if t.get("pr") else ""
@@ -1986,15 +2168,15 @@ def render_dashboard(ctx, run):
             who(t),
             task_model(t, agents) or "-",
             timing,
-            short(tokens["by_task"][k]) if k in tokens["by_task"] else "–",
-            clock_time(t["due_ts"]) if t.get("due_ts") else "–",
+            short(tokens["by_task"][k]) if k in tokens["by_task"] else "-",
+            clock_time(t["due_ts"]) if t.get("due_ts") else "-",
             t.get("cut") or (f"waits on {waits}" if waits and view[k] in ("pending", "blocked") else ""),
             pr,
         ]
         rows.append(
             "<tr>"
             + "".join(
-                f'<td class="{tone}">{icon} {word}</td>'
+                f'<td class="{tone}">{icon} {e(word)}</td>'
                 if i == 1
                 else f'<td class="t">{e(c)}</td>'
                 if i == 2
@@ -2007,17 +2189,17 @@ def render_dashboard(ctx, run):
             action = last.get(run["names"].get(t["agent"]))
             note = f"{action['what']} at {action['ts'][11:19]}" if action else "no activity recorded yet"
             now_rows.append(
-                f'<p><b>{e(k)} {e(t["title"])}</b> <span class="dim">{e(who(t))} · '
+                f'<p><b>{e(k)} {e(t["title"])}</b> <span class="dim">{e(who(t))}, '
                 f"{e(task_model(t, agents) or '-')}</span></p>"
-                + (bar((minutes or 0) / box) if t.get("due_ts") else "")
+                + (bar((minutes or 0) / box, f"{k} time used") if t.get("due_ts") else "")
                 + '<div class="dim">'
                 + (f"{(minutes or 0):.0f} of {box:.0f} min" if t.get("due_ts") else "no time limit recorded")
-                + f" · {e(note)}</div>"
+                + f", {e(note)}</div>"
             )
 
     most = max([r["total"] for r in tokens["by_agent"].values()] or [1])
     token_rows = "".join(
-        f"<tr><td>{e(n)}</td><td>{bar(r['total'] / most)}</td><td>{e(short(r['total']))}</td>"
+        f"<tr><td>{e(n)}</td><td>{bar(r['total'] / most, f'{n} tokens')}</td><td>{e(short(r['total']))}</td>"
         f"<td class='dim'>{e(short(r['output']))} out</td></tr>"
         for n, r in sorted(tokens["by_agent"].items(), key=lambda kv: -kv[1]["total"])
     )
@@ -2033,21 +2215,39 @@ def render_dashboard(ctx, run):
             else f'<div class="dim">{e(empty)}</div>'
         )
 
+    boss = [t for t in tasks.values() if t["agent"] == "orchestrator"]
+    boss_line = f"Main orchestrator {e(pokes.get('orchestrator', ''))}".rstrip() + (
+        f", {sum(t['status'] == 'done' for t in boss)} of {len(boss)} of its own tasks done" if boss else ""
+    )
+    index = "".join(
+        f'<li><a href="#{e(dash_id(s, i))}">{e(features[s]["title"])}</a> {shown_span(feature_shown(run, s))}, '
+        f"{feature_progress(run, s)[0]}/{feature_progress(run, s)[1]} done, "
+        f"{e(feature_lead(run, s) or 'main orchestrator')}</li>"
+        for i, s in enumerate(slugs, 1)
+    )
+    shared = (pokes, {a["name"]: a.get("role", "") for a in agents}, tokens, last, t0, spent)
+    sections = "".join(render_feature(ctx, run, s, i, shared) for i, s in enumerate(slugs, 1))
     status = run["status"].upper()
+    problem_block = f"<section><h2>Problems</h2>{listing(problems[-12:], 'none')}</section>" if problems else ""
+    run_js = json.dumps(run["id"]).replace("<", "\\u003c")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Live state of one orchestrated run">
 <meta http-equiv="refresh" content="3"><title>{e(run["title"])}</title><style>{DASH_CSS}</style></head><body><main>
-<div class="prompt"><b>$</b> orch dashboard --run {e(run["id"])}<span class="cursor"></span></div>
-<header><h1>{e(run["title"])} <span class="dim">run {e(run["id"])}</span></h1>
-<div><b>{e(status)}</b> <span class="dim">updated {e(time.strftime("%H:%M:%S"))}</span></div></header>
-<div class="grid">{"".join(cards)}</div>
-<section><h2>Problems</h2>{listing(problems[-12:], "none")}</section>
+<header><h1>{e(run["title"])}</h1>
+<div><b>{e(status)}</b> <span class="dim">run {e(run["id"])}, updated {
+        e(time.strftime("%H:%M:%S"))
+    }</span></div></header>
+<dl class="facts">{"".join(facts)}</dl>
+{problem_block}
+<section><p>{boss_line}</p>{f'<ul class="idx">{index}</ul>' if index else ""}</section>
+{sections}
 <section><h2>Running now</h2>{"".join(now_rows) or '<div class="dim">nothing is running</div>'}</section>
-<section><h2>Plan</h2><div class="scroll"><table><thead><tr><th>Wave</th><th>Status</th><th>Task</th>
+<section><h2>All tasks</h2><div class="scroll"><table><thead><tr><th>Wave</th><th>Status</th><th>Task</th>
 <th>Agent</th><th>Model</th><th>Time</th><th>Tokens</th><th>Due</th><th>Note</th><th>PR</th></tr></thead>
 <tbody>{"".join(rows)}</tbody></table></div></section>
 <section><h2>Tokens by agent</h2>{
-        f"<table>{token_rows}</table>" if token_rows else '<div class="dim">unavailable</div>'
+        f'<div class="scroll"><table>{token_rows}</table></div>' if token_rows else '<div class="dim">unavailable</div>'
     }</section>
 <div class="grid"><section><h2>Backlog and cut</h2>{listing(run.get("backlog", []), "empty")}</section>
 <section><h2>Activity</h2>{listing([describe(x) for x in reversed(events[-12:])], "nothing yet")}</section></div>
@@ -2057,6 +2257,20 @@ for (const el of document.querySelectorAll("[data-deadline]")) {{
     el.textContent = m > 0 ? Math.floor(m / 60) + "h " + (m % 60) + "m left" : "passed"; }};
   tick(); setInterval(tick, 1000);
 }}
+// the page reloads every 3 s: keep opened agents open and the scroll where it was (sessionStorage, may be blocked)
+(function () {{
+  const get = (k) => {{ try {{ return sessionStorage.getItem(k); }} catch (x) {{ return null; }} }};
+  const put = (k, v) => {{ try {{ sessionStorage.setItem(k, v); }} catch (x) {{}} }};
+  const run = "orch-dash:" + {run_js} + ":";
+  for (const d of document.querySelectorAll("details[data-key]")) {{
+    if (get(run + d.dataset.key) === "1") d.open = true;
+    d.addEventListener("toggle", () => put(run + d.dataset.key, d.open ? "1" : "0"));
+  }}
+  try {{ history.scrollRestoration = "manual"; }} catch (x) {{}}
+  const y = parseInt(get(run + "scroll"), 10);
+  if (y > 0) window.scrollTo(0, y);
+  window.addEventListener("scroll", () => put(run + "scroll", String(Math.round(window.scrollY))), {{ passive: true }});
+}})();
 </script></body></html>
 """
 
@@ -2326,6 +2540,8 @@ def agents_shown(ts):
             return want
     if "in progress, awaiting check" in shown:
         return "in progress, awaiting check"
+    if shown and all(x == "skipped" for x in shown):
+        return "skipped"
     if shown and all(x in ("done", "skipped") for x in shown):
         return "done"
     return "in progress" if "done" in shown else "not started"
