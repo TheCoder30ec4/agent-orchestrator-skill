@@ -62,7 +62,7 @@ class DashboardTests(Board):
         self.assertIn("waiting", self.page())
         self.cli("task", "start", "T1")
         self.assertIn("running", self.page())
-        self.assertIn('http-equiv="refresh"', self.page())
+        self.assertNotIn('http-equiv="refresh"', self.page())
         self.cli("backlog", "add", "tidy later")
         self.assertIn("tidy later", self.page())
         self.cli("run", "close", "--status", "aborted")
@@ -73,6 +73,24 @@ class DashboardTests(Board):
         self.cli("backlog", "add", EVIL)
         self.assertNotIn(EVIL, self.page())
         self.assertIn("&lt;script&gt;", self.page())
+
+    def test_live_data_is_a_plain_script_with_the_same_escaped_page(self):
+        self.start(EVIL)
+        data = (self.proj / ".claude/orchestrator/dashboard-data.js").read_text()
+        self.assertTrue(data.startswith("window.ORCH_DASH_PAGE="))
+        self.assertEqual(json.loads(data[len("window.ORCH_DASH_PAGE=") : -2]), self.page())
+        self.assertNotIn("<script", data)  # the title is escaped inside the data too
+        self.assertIn("&lt;script&gt;", data)
+
+    def test_page_updates_in_place_and_falls_back_to_reload(self):
+        self.start()
+        page = self.page()
+        self.assertIn(
+            'setAttribute("src", "dashboard-data.js', page
+        )  # a script made by the page: no fetch, works on file://
+        self.assertIn("location.reload()", page)  # any failure of the live update reloads the page
+        self.assertIn("var morph = function", page)
+        self.assertIn("a.nodeType === 3", page)  # text is changed in place, the nodes are kept
 
     def test_can_be_turned_off(self):
         orch.write_json(self.proj / ".claude/orchestrator/config.json", {"dashboard": False})

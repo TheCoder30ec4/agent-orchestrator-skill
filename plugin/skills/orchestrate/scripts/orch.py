@@ -2113,6 +2113,106 @@ def render_feature(ctx, run, slug, i, shared):
 <dt>plan file</dt><dd>{file_note}</dd></dl></div></section>"""
 
 
+# Live updates without a reload. Every 3 s the page loads dashboard-data.js (a plain script, so it works from
+# file://: no fetch, no network) and morphs only the parts of <main> that changed. Scroll, open agents, focus and
+# selection are kept. Any failure falls back to a full reload, which is what the page used to do every 3 s.
+DASH_JS = """
+(function () {
+  "use strict";
+  var EVERY = 3000;
+  var key = "orch-dash:" + runId + ":";
+  var seq = 0;
+  var bound = new WeakSet();
+  var get = function (k) { try { return sessionStorage.getItem(k); } catch (x) { return null; } };
+  var put = function (k, v) { try { sessionStorage.setItem(k, v); } catch (x) {} };
+  // text the reader has selected is left alone, so the selection survives the update
+  var held = function (node) {
+    var s = window.getSelection();
+    return !!s && !s.isCollapsed && s.containsNode(node, true);
+  };
+  var sync = function (live, next) {
+    Array.prototype.forEach.call(next.attributes, function (a) {
+      if (live.getAttribute(a.name) !== a.value) live.setAttribute(a.name, a.value);
+    });
+    Array.prototype.slice.call(live.attributes).forEach(function (a) {
+      // the page never sets open on a details: keep the state the reader chose
+      var keepOpen = a.name === "open" && live.localName === "details";
+      if (!next.hasAttribute(a.name) && !keepOpen) live.removeAttribute(a.name);
+    });
+  };
+  var morph = function (live, next) {
+    if (live.nodeType === 1) {
+      sync(live, next);
+      if (live.hasAttribute("data-deadline")) return; // the timer writes this text
+    }
+    var kids = Array.prototype.slice.call(next.childNodes);
+    kids.forEach(function (b, i) {
+      var a = live.childNodes[i];
+      if (a && a.nodeType === b.nodeType && a.nodeName === b.nodeName) {
+        if (a.nodeType === 3) { if (a.nodeValue !== b.nodeValue && !held(a)) a.nodeValue = b.nodeValue; }
+        else morph(a, b);
+      } else if (!a) {
+        live.appendChild(document.importNode(b, true));
+      } else if (!held(a)) {
+        live.replaceChild(document.importNode(b, true), a);
+      }
+    });
+    while (live.childNodes.length > kids.length && !held(live.lastChild)) live.removeChild(live.lastChild);
+  };
+  var bind = function () {
+    Array.prototype.forEach.call(document.querySelectorAll("details[data-key]"), function (d) {
+      if (bound.has(d)) return;
+      bound.add(d);
+      if (get(key + d.dataset.key) === "1") d.open = true;
+      d.addEventListener("toggle", function () { put(key + d.dataset.key, d.open ? "1" : "0"); });
+    });
+  };
+  var ticks = function () {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-deadline]"), function (el) {
+      var m = Math.round((el.dataset.deadline - Date.now() / 1000) / 60);
+      el.textContent = m > 0 ? Math.floor(m / 60) + "h " + (m % 60) + "m left" : "passed";
+    });
+  };
+  var apply = function (page) {
+    var next = new DOMParser().parseFromString(page, "text/html").querySelector("main");
+    var live = document.querySelector("main");
+    if (!next || !live) throw new Error("no dashboard main");
+    morph(live, next);
+    bind();
+  };
+  var poll = function () {
+    var s = document.createElement("script");
+    s.setAttribute("src", "dashboard-data.js?n=" + (++seq));
+    s.onload = function () {
+      var page = window.ORCH_DASH_PAGE;
+      window.ORCH_DASH_PAGE = undefined;
+      s.parentNode.removeChild(s);
+      try {
+        if (typeof page !== "string") throw new Error("no data");
+        apply(page);
+      } catch (x) {
+        location.reload();
+        return;
+      }
+      setTimeout(poll, EVERY);
+    };
+    s.onerror = function () { location.reload(); };
+    document.head.appendChild(s);
+  };
+  bind();
+  ticks();
+  setInterval(ticks, 1000);
+  try { history.scrollRestoration = "manual"; } catch (x) {}
+  var y = parseInt(get(key + "scroll"), 10);
+  if (y > 0) window.scrollTo(0, y);
+  window.addEventListener("scroll", function () {
+    put(key + "scroll", String(Math.round(window.scrollY)));
+  }, { passive: true });
+  setTimeout(poll, EVERY);
+})();
+"""
+
+
 def render_dashboard(ctx, run):
     """The whole page as plain HTML. Everything that came from a plan or an agent goes through e()."""
     tasks, view, clock_ = run["tasks"], task_view(run), run.get("clock") or {}
@@ -2285,7 +2385,7 @@ def render_dashboard(ctx, run):
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Live state of one orchestrated run">
-<meta http-equiv="refresh" content="3"><title>{e(run["title"])}</title><style>{DASH_CSS}</style></head><body><main>
+<title>{e(run["title"])}</title><style>{DASH_CSS}</style></head><body><main>
 <header><h1>{e(run["title"])}</h1>
 <div><b>{e(status)}</b> <span class="dim">run {e(run["id"])}, updated {
         e(time.strftime("%H:%M:%S"))
@@ -2304,26 +2404,8 @@ def render_dashboard(ctx, run):
 <div class="grid"><section><h2>Backlog and cut</h2>{listing(run.get("backlog", []), "empty")}</section>
 <section><h2>Activity</h2>{listing([describe(x) for x in reversed(events[-12:])], "nothing yet")}</section></div>
 </main><script>
-for (const el of document.querySelectorAll("[data-deadline]")) {{
-  const tick = () => {{ const m = Math.round((el.dataset.deadline - Date.now() / 1000) / 60);
-    el.textContent = m > 0 ? Math.floor(m / 60) + "h " + (m % 60) + "m left" : "passed"; }};
-  tick(); setInterval(tick, 1000);
-}}
-// the page reloads every 3 s: keep opened agents open and the scroll where it was (sessionStorage, may be blocked)
-(function () {{
-  const get = (k) => {{ try {{ return sessionStorage.getItem(k); }} catch (x) {{ return null; }} }};
-  const put = (k, v) => {{ try {{ sessionStorage.setItem(k, v); }} catch (x) {{}} }};
-  const run = "orch-dash:" + {run_js} + ":";
-  for (const d of document.querySelectorAll("details[data-key]")) {{
-    if (get(run + d.dataset.key) === "1") d.open = true;
-    d.addEventListener("toggle", () => put(run + d.dataset.key, d.open ? "1" : "0"));
-  }}
-  try {{ history.scrollRestoration = "manual"; }} catch (x) {{}}
-  const y = parseInt(get(run + "scroll"), 10);
-  if (y > 0) window.scrollTo(0, y);
-  window.addEventListener("scroll", () => put(run + "scroll", String(Math.round(window.scrollY))), {{ passive: true }});
-}})();
-</script></body></html>
+var runId = {run_js};
+{DASH_JS}</script></body></html>
 """
 
 
@@ -2340,9 +2422,12 @@ def write_dashboard(ctx, rid=None, min_age=0):
         if not run:
             return None
         page = render_dashboard(ctx, run)
-        tmp = path.with_name(f".dashboard.{os.getpid()}.tmp")
-        tmp.write_text(page, encoding="utf-8")
-        os.replace(tmp, path)
+        # the data first: the open page reads it every 3 s and the page itself is the fallback
+        data = "window.ORCH_DASH_PAGE=" + json.dumps(page).replace("<", "\\u003c") + ";\n"
+        for target, text in ((ctx.orch / "dashboard-data.js", data), (path, page)):
+            tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, target)
         return path
     except Exception as err:  # noqa: BLE001
         if ctx.orch.is_dir():
