@@ -3,14 +3,14 @@ import json
 import os
 import subprocess
 import sys
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_orch as T  # noqa: E402
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS), str(TESTS.parent / "plugin/skills/orchestrate/scripts")]
 import orch  # noqa: E402
+import test_orch as T  # noqa: E402
 
 PY = f'"{sys.executable}" -c'
 FAIL, PASS = f'{PY} "import sys; sys.exit(1)"', f'{PY} "print(1)"'

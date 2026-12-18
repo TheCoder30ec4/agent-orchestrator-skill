@@ -202,7 +202,7 @@ def unauthorize(a):
     path = claude_md(a)
     if not path.exists() or AUTH_MARK not in path.read_text():
         return print(f"no authorization line in {path}")
-    lines = [l for l in path.read_text().splitlines(keepends=True) if AUTH_MARK not in l]
+    lines = [line for line in path.read_text().splitlines(keepends=True) if AUTH_MARK not in line]
     path.write_text("".join(lines))
     print(f"removed authorization line from {path}")
 

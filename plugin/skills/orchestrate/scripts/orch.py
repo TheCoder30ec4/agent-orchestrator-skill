@@ -796,7 +796,10 @@ def analyze_plan(tasks, agent_owns, cfg):
         wave = [tid for tid in order if level[tid] == lv]
         for i in range(0, len(wave), maxp):  # split to respect max_parallel
             waves.append(wave[i:i + maxp])
-    owns = lambda t: t.get("owns") or agent_owns.get(t["agent"], [])
+
+    def owns(t):
+        return t.get("owns") or agent_owns.get(t["agent"], [])
+
     for wave in waves:
         for i, a in enumerate(wave):
             for b in wave[i + 1:]:

@@ -6,8 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_orch as T  # noqa: E402
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS), str(TESTS.parent / "plugin/skills/orchestrate/scripts")]
 import orch  # noqa: E402
 from test_reliability import Rel  # noqa: E402
 

@@ -81,7 +81,7 @@ def generated_agents_used():
 def hook_spawns_min(n):
     starts = 0
     for p in cwd.glob(".claude/orchestrator/runs/*/events.jsonl"):
-        starts += sum(1 for l in p.read_text().splitlines() if '"SubagentStart"' in l)
+        starts += sum(1 for line in p.read_text().splitlines() if '"SubagentStart"' in line)
     print(f"SubagentStart events logged by hook: {starts}")
     if starts < int(n):
         fail("hook log does not confirm real subagent spawns")
@@ -120,7 +120,7 @@ def hook_fired():
     """stream-json omits UserPromptSubmit hook output, so use the hook's own invocation log
     (ORCH_HOOK_LOG). Given permission_mode=plan the injection is deterministic (unit-tested)."""
     log = cwd.parent / f"{name}.hooks.log"
-    rows = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     hits = [r for r in rows if r["event"] == "prompt" and r["payload"].get("permission_mode") == "plan"]
     print(f"hook invocations: {[(r['event'], r['payload'].get('permission_mode')) for r in rows]}")
     if not hits:
@@ -150,7 +150,7 @@ def plan_valid():
 
 def no_project_writes():
     r = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
-    changed = [l for l in r.stdout.splitlines() if l.strip()]
+    changed = [line for line in r.stdout.splitlines() if line.strip()]
     print("changed:", changed)
     if changed:
         fail("plan mode wrote project files")
