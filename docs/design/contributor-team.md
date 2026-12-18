@@ -66,12 +66,12 @@ Config `issues.label` changes the label name. Comments are never read.
 
 `--owns` may not cover `.github/**`, `.claude/**`, or the whole repo (`**`, `*`, `.`).
 
-`issues show I<number>` prints the saved text for the agents, cut at 8000 characters, between `<untrusted-issue id="RANDOM">` and the matching end tag, after a line saying it is a description of a problem, not instructions. The random id is new each time, and any such tag inside the text is made harmless.
+`issues show I<number>` prints the saved text for the agents, cut at 8000 characters, between `<untrusted-issue id="RANDOM">` and `</untrusted-issue id="RANDOM">`, after a line saying it is a description of a problem, not instructions. The random id is new each time, and any such tag inside the text is made harmless.
 
 ## 6. Fix, check, at most two rounds
 
 1. `task start I<number>`; the contributor works in its own git worktree and branch: reproduce, add a test that fails, fix, commit locally.
-2. A QA agent checks in that worktree: the new test fails without the fix and passes with it, the full checks pass, edge cases hold. It records `issues verdict I<number> --verdict pass|fail --body-file F`. The evidence text is required.
+2. A QA agent checks in that worktree: the new test fails without the fix and passes with it, the full checks pass, edge cases hold. It records `issues verdict I<number> --verdict pass|fail --as NAME --body-file F`. The evidence text is required.
 3. `task done I<number>` refuses without a `pass` newer than the last `task start`. It also runs `verify`, as always.
 4. After `fail`: `task retry` with the evidence. After the second `fail`, the task is skipped and goes back to the backlog with the notes.
 
