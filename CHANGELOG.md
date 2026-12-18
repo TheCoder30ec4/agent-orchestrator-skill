@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- For contributors: a Makefile (`make check` runs everything CI runs), lint and format settings, CI on Python 3.8 and 3.14, a code of conduct, a pull request template and `scripts/demo_dashboard.py`.
+
+### Changed
+- The README is shorter; the details moved to `docs/`. The repo flow design document is no longer shipped in the dev plugin.
+
+### Fixed
+- Free text after an option (`lessons add --tag web "text"`) was rejected on older Python versions such as 3.8.
+
 ## [2.7.0] - 2026-11-29
 
 ### Added

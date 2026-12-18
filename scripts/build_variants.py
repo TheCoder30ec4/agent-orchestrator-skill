@@ -7,6 +7,7 @@
 Rule: copy plugin/, drop paths listed in variants/everyday/exclude.txt, then copy every
 other file under variants/everyday/ over the same relative path. __pycache__ is ignored.
 """
+
 import argparse
 import filecmp
 import shutil
@@ -24,7 +25,7 @@ def build(root, out):
         shutil.rmtree(out)
     shutil.copytree(src, out, ignore=IGNORE)
     ex = var / "exclude.txt"
-    for line in (ex.read_text().splitlines() if ex.exists() else []):
+    for line in ex.read_text().splitlines() if ex.exists() else []:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -44,8 +45,11 @@ def build(root, out):
 
 
 def files(d):
-    return {p.relative_to(d).as_posix() for p in d.rglob("*")
-            if p.is_file() and "__pycache__" not in p.parts and p.name != ".DS_Store"}
+    return {
+        p.relative_to(d).as_posix()
+        for p in d.rglob("*")
+        if p.is_file() and "__pycache__" not in p.parts and p.name != ".DS_Store"
+    }
 
 
 def diff(a, b):

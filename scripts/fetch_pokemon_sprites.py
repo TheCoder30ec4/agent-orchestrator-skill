@@ -7,6 +7,7 @@ destination is refused if it is inside this checkout.
 
 Usage: fetch_pokemon_sprites.py [--dest DIR] (--all | --pokemon NAME...) [--dry-run]
 """
+
 import argparse
 import importlib.util
 import sys
@@ -36,7 +37,9 @@ def main():
         ap.error("give exactly one of --all or --pokemon")
     dest = Path(a.dest).expanduser().resolve()
     if dest == REPO or REPO in dest.parents:
-        sys.exit(f"error: dest {dest} is inside the repo checkout; artwork is copyrighted and must stay out of the repo")
+        sys.exit(
+            f"error: dest {dest} is inside the repo checkout; artwork is copyrighted and must stay out of the repo"
+        )
     o = load_orch()
     lower = {k.lower(): (k, v) for k, v in o.POKEMON.items()}
     names = sorted(set(o.ROLE_POKEMON.values())) if a.all else a.pokemon

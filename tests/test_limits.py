@@ -1,4 +1,5 @@
 """Phase 2: a run always ends. Deadlines, budget, cutting scope, no follow-up creep."""
+
 import json
 import os
 import sys
@@ -8,30 +9,49 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import test_orch as T  # noqa: E402
+TESTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(TESTS), str(TESTS.parent / "plugin/skills/orchestrate/scripts")]
 import orch  # noqa: E402
+import test_orch as T  # noqa: E402
 from test_reliability import Rel, report  # noqa: E402
 
-USAGE = ("You are currently using your subscription\n\nCurrent session: 47% used · resets Nov 29 at 8am "
-         "(Asia/Calcutta)\nCurrent week (all models): 60% used · resets Dec 4 at 4:30am (Asia/Calcutta)\n")
+USAGE = (
+    "You are currently using your subscription\n\nCurrent session: 47% used · resets Nov 29 at 8am "
+    "(Asia/Calcutta)\nCurrent week (all models): 60% used · resets Dec 4 at 4:30am (Asia/Calcutta)\n"
+)
 TEAM = [{"name": "w", "extends": "writer", "owns": ["docs/**"]}]
 
 
 def task(tid, priority="must", deps=(), minutes=20, **kw):
-    return {"id": tid, "title": f"task {tid}", "agent": "w", "priority": priority, "minutes": minutes,
-            "depends_on": list(deps), "owns": [f"docs/{tid}/**"], "acceptance": ["x"], **kw}
+    return {
+        "id": tid,
+        "title": f"task {tid}",
+        "agent": "w",
+        "priority": priority,
+        "minutes": minutes,
+        "depends_on": list(deps),
+        "owns": [f"docs/{tid}/**"],
+        "acceptance": ["x"],
+        **kw,
+    }
 
 
 def wrap(*deps):
-    return {"id": "END", "title": "wrap up", "agent": "orchestrator", "depends_on": list(deps),
-            "minutes": 5, "acceptance": ["x"]}
+    return {
+        "id": "END",
+        "title": "wrap up",
+        "agent": "orchestrator",
+        "depends_on": list(deps),
+        "minutes": 5,
+        "acceptance": ["x"],
+    }
 
 
 class Lim(Rel):
     def run_with(self, tasks, *flags):
-        rc, out, err = self.cli("run", "init", "--from-plan", self.plan_file(team=TEAM, tasks=tasks),
-                                "--id", "demo", *flags)
+        rc, out, err = self.cli(
+            "run", "init", "--from-plan", self.plan_file(team=TEAM, tasks=tasks), "--id", "demo", *flags
+        )
         self.assertEqual(rc, 0, err)
         return out
 
@@ -75,7 +95,6 @@ class Usage(Lim):
         clock = self.run_json()["clock"]
         self.assertAlmostEqual(clock["deadline"], time.time() + 5 * 3600, delta=30)
         self.assertIsNone(clock["left"])
-
 
     def test_a_failing_read_is_not_retried_on_every_command(self):
         os.environ.pop("ORCH_NO_USAGE")
@@ -142,8 +161,11 @@ class HardStop(Lim):
     def test_agent_past_its_timebox_cannot_edit_or_run_commands(self):
         self.run_with([task("A")], "--hours", "2")
         self.cli("task", "start", "A")
-        base = {"agent_type": "orch-demo-w", "tool_name": "Write",
-                "tool_input": {"file_path": str(self.proj / "docs/A/x.md")}}
+        base = {
+            "agent_type": "orch-demo-w",
+            "tool_name": "Write",
+            "tool_input": {"file_path": str(self.proj / "docs/A/x.md")},
+        }
         self.assertIsNone(self.hook("pretool", base))
         p = self.proj / ".claude/orchestrator/runs/demo/run.json"
         r = json.loads(p.read_text())
@@ -175,8 +197,11 @@ class NoCreep(Lim):
 
     def test_only_the_user_extends_or_forces(self):
         self.run_with([task("A")])
-        for cmd in ("run extend --hours 5", 'task add X --title t --agent w --force',
-                    "run init --from-plan p.md --hours 0"):
+        for cmd in (
+            "run extend --hours 5",
+            "task add X --title t --agent w --force",
+            "run init --from-plan p.md --hours 0",
+        ):
             p = {"tool_name": "Bash", "tool_input": {"command": f"python3 /x/orch.py {cmd}"}}
             self.assertEqual(self.hook("pretool", p)["permissionDecision"], "ask", cmd)
 

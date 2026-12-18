@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Evidence checks for e2e scenarios. Run from a scenario workdir:  python3 check.py <check> [args]
 Evidence = stream-json transcripts (../<scenario>.session*.jsonl) + files on disk."""
+
 import glob
 import json
 import re
@@ -71,8 +72,11 @@ def generated_agents_used():
     names = {n for r in rs for n in r["names"].values()}
     used = [c.get("subagent_type") for c in tool_uses({"Agent", "Task"})]
     native = [u for u in used if u in names]
-    fallback = [c for c in tool_uses({"Agent", "Task"}) if c.get("subagent_type") == "general-purpose"
-                and "agent-definition" in (c.get("prompt") or "")]
+    fallback = [
+        c
+        for c in tool_uses({"Agent", "Task"})
+        if c.get("subagent_type") == "general-purpose" and "agent-definition" in (c.get("prompt") or "")
+    ]
     print(f"generated: {sorted(names)}\nnative delegations: {len(native)}  fallback delegations: {len(fallback)}")
     if not native and not fallback:
         fail("no delegation to a generated agent")
@@ -81,7 +85,7 @@ def generated_agents_used():
 def hook_spawns_min(n):
     starts = 0
     for p in cwd.glob(".claude/orchestrator/runs/*/events.jsonl"):
-        starts += sum(1 for l in p.read_text().splitlines() if '"SubagentStart"' in l)
+        starts += sum(1 for line in p.read_text().splitlines() if '"SubagentStart"' in line)
     print(f"SubagentStart events logged by hook: {starts}")
     if starts < int(n):
         fail("hook log does not confirm real subagent spawns")
@@ -106,8 +110,11 @@ def no_redo():
     rep = json.loads((cwd.parent / f"{name}.report.json").read_text())
     before = rep["sessions"][1]["orch_before"][-1]["tasks"]
     after = rep["sessions"][1]["orch_after"][-1]["tasks"]
-    redone = [k for k, t in before.items() if t["status"] == "done" and
-              (after[k]["attempts"] != t["attempts"] or after[k]["started"] != t["started"])]
+    redone = [
+        k
+        for k, t in before.items()
+        if t["status"] == "done" and (after[k]["attempts"] != t["attempts"] or after[k]["started"] != t["started"])
+    ]
     done_before = [k for k, t in before.items() if t["status"] == "done"]
     print(f"done before interruption: {done_before}; redone: {redone}")
     if not done_before:
@@ -120,7 +127,7 @@ def hook_fired():
     """stream-json omits UserPromptSubmit hook output, so use the hook's own invocation log
     (ORCH_HOOK_LOG). Given permission_mode=plan the injection is deterministic (unit-tested)."""
     log = cwd.parent / f"{name}.hooks.log"
-    rows = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     hits = [r for r in rows if r["event"] == "prompt" and r["payload"].get("permission_mode") == "plan"]
     print(f"hook invocations: {[(r['event'], r['payload'].get('permission_mode')) for r in rows]}")
     if not hits:
@@ -150,7 +157,7 @@ def plan_valid():
 
 def no_project_writes():
     r = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True)
-    changed = [l for l in r.stdout.splitlines() if l.strip()]
+    changed = [line for line in r.stdout.splitlines() if line.strip()]
     print("changed:", changed)
     if changed:
         fail("plan mode wrote project files")

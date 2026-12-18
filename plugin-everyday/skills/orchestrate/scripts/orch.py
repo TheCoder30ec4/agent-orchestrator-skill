@@ -8,6 +8,7 @@ persistent run state, execution reports, and the lifecycle hooks.
 
 Stdlib only. Python 3.8+.  Run `orch.py -h` or `orch.py <cmd> -h`.
 """
+
 import argparse
 import contextlib
 import datetime
@@ -33,8 +34,7 @@ from pathlib import Path
 
 VERSION = "2.7.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
-IN_PLUGIN = (SKILL_DIR.parent.name == "skills" and
-             (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists())
+IN_PLUGIN = SKILL_DIR.parent.name == "skills" and (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists()
 
 
 def plugin_name():
@@ -46,58 +46,157 @@ def plugin_name():
 
 
 MARKER = "<!-- agent-orchestrator:generated"
-REPORT_KEYS = ["status", "task", "completed", "files_changed", "dependencies",
-               "issues", "remaining", "validation"]
-TASK_STATES = ["pending", "in_progress", "done", "failed", "skipped"]
+REPORT_KEYS = ["status", "task", "completed", "files_changed", "dependencies", "issues", "remaining", "validation"]
 
 KNOWN_TOOLS = {
-    "Agent", "Task", "AskUserQuestion", "Bash", "BashOutput", "Edit", "EnterPlanMode",
-    "ExitPlanMode", "Glob", "Grep", "KillShell", "LS", "LSP", "Monitor", "MultiEdit",
-    "NotebookEdit", "NotebookRead", "PowerShell", "Read", "SendMessage", "Skill",
-    "TaskCreate", "TaskGet", "TaskList", "TaskStop", "TaskUpdate", "TodoWrite",
-    "ToolSearch", "WebFetch", "WebSearch", "Write", "EnterWorktree", "ExitWorktree",
+    "Agent",
+    "Task",
+    "AskUserQuestion",
+    "Bash",
+    "BashOutput",
+    "Edit",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "Glob",
+    "Grep",
+    "KillShell",
+    "LS",
+    "LSP",
+    "Monitor",
+    "MultiEdit",
+    "NotebookEdit",
+    "NotebookRead",
+    "PowerShell",
+    "Read",
+    "SendMessage",
+    "Skill",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskStop",
+    "TaskUpdate",
+    "TodoWrite",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+    "EnterWorktree",
+    "ExitWorktree",
 }
 WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
 MODELS = {"sonnet", "opus", "haiku", "fable", "inherit"}
-PERMISSION_MODES = {"default", "manual", "acceptEdits", "auto", "dontAsk",
-                    "bypassPermissions", "plan"}
+PERMISSION_MODES = {"default", "manual", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"}
 EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 COLORS = {"red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"}
 MEMORY = {"user", "project", "local"}
 MODEL_LADDER = ["haiku", "sonnet", "opus"]  # cheapest first; retries climb it
-TASK_MODELS = MODEL_LADDER + ["fable"]      # aliases the Agent tool's `model` accepts
+TASK_MODELS = MODEL_LADDER + ["fable"]  # aliases the Agent tool's `model` accepts
 SIZES = ("S", "M", "L")
-DISCIPLINES = ("ponycave",)                 # templates/<name>.md appended to an agent's prompt
+DISCIPLINES = ("ponycave",)  # templates/<name>.md appended to an agent's prompt
 # Costs are % of the 5-hour usage window. Guesses until 3 measured samples exist per model+size.
-BUDGET = {"size_pct": {"S": 3, "M": 8, "L": 18},
-          "model_factor": {"haiku": 0.2, "sonnet": 1, "opus": 2.5, "fable": 4},
-          "reserve_pct": 15,      # kept free for the manager and the final review
-          "stale_minutes": 30}
-FM_KEYS = {"name", "description", "tools", "disallowedTools", "model", "permissionMode",
-           "maxTurns", "skills", "mcpServers", "hooks", "memory", "background", "effort",
-           "isolation", "color", "initialPrompt", "omitClaudeMd", "autoCompactWindow",
-           "experimental"}
-SPEC_FM = ["tools", "disallowedTools", "model", "permissionMode", "maxTurns", "skills",
-           "memory", "background", "effort", "isolation", "color"]
-LOCK_TIMEOUT = 600                               # seconds to wait for another orch command
-MAX_TURNS = {"S": 30, "M": 60, "L": 100}         # default turn limit of a run agent, by task size
+BUDGET = {
+    "size_pct": {"S": 3, "M": 8, "L": 18},
+    "model_factor": {"haiku": 0.2, "sonnet": 1, "opus": 2.5, "fable": 4},
+    "reserve_pct": 15,  # kept free for the manager and the final review
+    "stale_minutes": 30,
+}
+FM_KEYS = {
+    "name",
+    "description",
+    "tools",
+    "disallowedTools",
+    "model",
+    "permissionMode",
+    "maxTurns",
+    "skills",
+    "mcpServers",
+    "hooks",
+    "memory",
+    "background",
+    "effort",
+    "isolation",
+    "color",
+    "initialPrompt",
+    "omitClaudeMd",
+    "autoCompactWindow",
+    "experimental",
+}
+SPEC_FM = [
+    "tools",
+    "disallowedTools",
+    "model",
+    "permissionMode",
+    "maxTurns",
+    "skills",
+    "memory",
+    "background",
+    "effort",
+    "isolation",
+    "color",
+]
+LOCK_TIMEOUT = 600  # seconds to wait for another orch command
+MAX_TURNS = {"S": 30, "M": 60, "L": 100}  # default turn limit of a run agent, by task size
 VERIFY_TIMEOUT = 600
 DONE_WORDS = ("done", "completed", "complete", "success")
 PLAN_KEYS = {"title", "team", "tasks", "git", "deploy"}
-TASK_KEYS = {"id", "title", "agent", "depends_on", "owns", "description", "acceptance", "weight",
-             "model", "size", "verify", "priority", "minutes"}
-SPEC_KEYS = {"name", "extends", "role", "description", "objective", "responsibilities", "expertise",
-             "tools", "disallowedTools", "model", "permissionMode", "maxTurns", "skills", "memory",
-             "background", "effort", "isolation", "color", "inputs", "outputs", "depends_on", "owns",
-             "must_not_modify", "constraints", "validation", "parent", "group", "discipline"}
-PRIORITIES = ("could", "should", "must")             # lowest is cut first
-TIME = {"run_hours": 5,                              # deadline when usage cannot be read
-        "size_minutes": {"S": 10, "M": 20, "L": 40},
-        "grace": 1.5,                                # hard stop at this multiple of the timebox
-        "usage_cache_seconds": 60}
+TASK_KEYS = {
+    "id",
+    "title",
+    "agent",
+    "depends_on",
+    "owns",
+    "description",
+    "acceptance",
+    "weight",
+    "model",
+    "size",
+    "verify",
+    "priority",
+    "minutes",
+}
+SPEC_KEYS = {
+    "name",
+    "extends",
+    "role",
+    "description",
+    "objective",
+    "responsibilities",
+    "expertise",
+    "tools",
+    "disallowedTools",
+    "model",
+    "permissionMode",
+    "maxTurns",
+    "skills",
+    "memory",
+    "background",
+    "effort",
+    "isolation",
+    "color",
+    "inputs",
+    "outputs",
+    "depends_on",
+    "owns",
+    "must_not_modify",
+    "constraints",
+    "validation",
+    "parent",
+    "group",
+    "discipline",
+}
+PRIORITIES = ("could", "should", "must")  # lowest is cut first
+TIME = {
+    "run_hours": 5,  # deadline when usage cannot be read
+    "size_minutes": {"S": 10, "M": 20, "L": 40},
+    "grace": 1.5,  # hard stop at this multiple of the timebox
+    "usage_cache_seconds": 60,
+}
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-VAGUE = re.compile(r"\b(various|etc|stuff|things|as needed|and more|misc|miscellaneous|"
-                   r"help with|general tasks|anything|whatever)\b", re.I)
+VAGUE = re.compile(
+    r"\b(various|etc|stuff|things|as needed|and more|misc|miscellaneous|"
+    r"help with|general tasks|anything|whatever)\b",
+    re.I,
+)
 
 
 class OrchError(Exception):
@@ -105,6 +204,7 @@ class OrchError(Exception):
 
 
 # ----------------------------------------------------------------- io helpers
+
 
 def now():
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
@@ -121,8 +221,11 @@ def read_json(path, default=None):
             data = json.loads(path.with_name(path.name + ".bak").read_text())
         except (OSError, ValueError):
             raise OrchError(f"{path}: invalid JSON ({e})")
-        print(f"warning: {path.name} was damaged; recovered from {path.name}.bak "
-              "(the last change may be missing: check `status`)", file=sys.stderr)
+        print(
+            f"warning: {path.name} was damaged; recovered from {path.name}.bak "
+            "(the last change may be missing: check `status`)",
+            file=sys.stderr,
+        )
         return data
 
 
@@ -169,8 +272,10 @@ def locked(path):
                     print("waiting for another orch command to finish...", file=sys.stderr)
                     waiting = True
                 if time.monotonic() > give_up:
-                    raise OrchError(f"another orch command has held {path} for over {LOCK_TIMEOUT:.0f}s; "
-                                    "check for a stuck process, then try again")
+                    raise OrchError(
+                        f"another orch command has held {path} for over {LOCK_TIMEOUT:.0f}s; "
+                        "check for a stuck process, then try again"
+                    )
                 time.sleep(0.05)
         yield
 
@@ -195,8 +300,7 @@ def worktree_main(d):
         return None
     gd = Path(m.group(1).strip())
     gd = (gd if gd.is_absolute() else d / gd).resolve()
-    return gd.parent.parent.parent if gd.parent.name == "worktrees" and gd.parent.parent.name == ".git" \
-        else None
+    return gd.parent.parent.parent if gd.parent.name == "worktrees" and gd.parent.parent.name == ".git" else None
 
 
 def project_rel(project, path):
@@ -309,6 +413,7 @@ class Ctx:
 
 # ------------------------------------------------------------ frontmatter I/O
 
+
 def _scalar(v):
     v = v.strip()
     if v.startswith('"'):
@@ -339,7 +444,7 @@ def parse_frontmatter(text):
         end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
     except StopIteration:
         raise OrchError("unterminated frontmatter (no closing '---')")
-    fm, body = lines[1:end], "\n".join(lines[end + 1:])
+    fm, body = lines[1:end], "\n".join(lines[end + 1 :])
     data, i = {}, 0
     while i < len(fm):
         line = fm[i]
@@ -398,6 +503,7 @@ def tool_list(v):
 
 # ----------------------------------------------------------------- validation
 
+
 def validate_frontmatter(fm, cfg=None):
     cfg = cfg or {}
     errs, warns = [], []
@@ -426,8 +532,9 @@ def validate_frontmatter(fm, cfg=None):
         if pm not in PERMISSION_MODES:
             errs.append(f"permissionMode {pm!r} not one of {sorted(PERMISSION_MODES)}")
         elif pm == "bypassPermissions" and not cfg.get("allow_bypass_permissions"):
-            errs.append("permissionMode bypassPermissions is blocked by config "
-                        "(set allow_bypass_permissions=true to allow)")
+            errs.append(
+                "permissionMode bypassPermissions is blocked by config (set allow_bypass_permissions=true to allow)"
+            )
     mt = fm.get("maxTurns")
     if mt is not None and (not isinstance(mt, int) or mt < 1):
         errs.append("maxTurns must be a positive integer")
@@ -489,6 +596,7 @@ def validate_spec(spec, cfg):
 
 # -------------------------------------------------------------- agent factory
 
+
 def load_roles(ctx):
     roles = read_json(SKILL_DIR / "templates" / "roles.json", {})
     roles.update(read_json(ctx.user_orch / "roles.json", {}) or {})  # user custom templates
@@ -503,8 +611,7 @@ def resolve_spec(ctx, spec):
         roles = load_roles(ctx)
         seed = roles.get(spec["extends"])
         if seed is None:
-            raise OrchError(f"extends: unknown role template {spec['extends']!r} "
-                            f"(known: {', '.join(sorted(roles))})")
+            raise OrchError(f"extends: unknown role template {spec['extends']!r} (known: {', '.join(sorted(roles))})")
         merged = dict(seed)
         merged.update({k: v for k, v in spec.items() if k != "extends"})
         merged["extends"] = spec["extends"]
@@ -544,10 +651,12 @@ def render_agent(ctx, spec, name, scope, rid, children=None, names=None):
     deps = [names.get(d, d) for d in spec.get("depends_on", [])]
     lead = ""
     if children:
-        lead = ("\n## You lead sub-agents\nYou may delegate (Agent tool) only to: "
-                + ", ".join(f"`{c}`" for c in children)
-                + ". Give each a precise task, collect their ORCH_REPORT blocks, verify "
-                  "their work, and fold it into your own report.\n")
+        lead = (
+            "\n## You lead sub-agents\nYou may delegate (Agent tool) only to: "
+            + ", ".join(f"`{c}`" for c in children)
+            + ". Give each a precise task, collect their ORCH_REPORT blocks, verify "
+            "their work, and fold it into your own report.\n"
+        )
     tmpl = string.Template((SKILL_DIR / "templates" / "agent.md.tmpl").read_text())
     body = tmpl.substitute(
         marker=f"{MARKER} run={rid or '-'} scope={scope} role={spec.get('extends') or spec['name']} -->",
@@ -559,8 +668,7 @@ def render_agent(ctx, spec, name, scope, rid, children=None, names=None):
         inputs=bullets(spec.get("inputs", []), "- The task message from the orchestrator."),
         outputs=bullets(spec["outputs"]),
         owns=", ".join(f"`{g}`" for g in spec.get("owns", [])) or "nothing (read-only role)",
-        must_not=", ".join(f"`{g}`" for g in spec.get("must_not_modify", [])) or
-        "anything outside your ownership",
+        must_not=", ".join(f"`{g}`" for g in spec.get("must_not_modify", [])) or "anything outside your ownership",
         dependencies=bullets([f"`{d}`" for d in deps], "- None."),
         constraints=bullets(spec.get("constraints", []), "- Follow the project's existing conventions."),
         validation=bullets(spec["validation"]),
@@ -569,9 +677,11 @@ def render_agent(ctx, spec, name, scope, rid, children=None, names=None):
     if spec.get("discipline"):
         text = (SKILL_DIR / "templates" / f"{spec['discipline']}.md").read_text()
         text = re.sub(r"\A<!--.*?-->\s*", "", text, flags=re.S)  # attribution stays in the file only
-        body += (f"\n## Coding discipline ({spec['discipline']})\n\n"
-                 "The ORCH_REPORT block stays complete, valid JSON: the terse style never applies "
-                 "inside it.\n\n" + text)
+        body += (
+            f"\n## Coding discipline ({spec['discipline']})\n\n"
+            "The ORCH_REPORT block stays complete, valid JSON: the terse style never applies "
+            "inside it.\n\n" + text
+        )
     return dump_frontmatter(fm) + "\n" + body
 
 
@@ -608,8 +718,7 @@ def create_agents(ctx, specs, scope="run", rid=None, force=False):
         raise OrchError("invalid agent specs:\n  " + "\n  ".join(errs))
     # hierarchy depth (main session = 0, its direct agents = 1)
     by = {s["name"]: s for s in specs}
-    depth_cap = min(int(ctx.cfg.get("max_depth", 2)),
-                    int(os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", 3)))
+    depth_cap = min(int(ctx.cfg.get("max_depth", 2)), int(os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", 3)))
     for s in specs:
         d, cur, seen = 1, s, set()
         while cur.get("parent"):
@@ -620,8 +729,10 @@ def create_agents(ctx, specs, scope="run", rid=None, force=False):
         if d > depth_cap:
             raise OrchError(f"{s['name']}: nesting depth {d} exceeds max_depth {depth_cap}")
     if scope == "run" and len(specs) > int(ctx.cfg.get("max_agents", 12)):
-        raise OrchError(f"team has {len(specs)} agents; max_agents is {ctx.cfg['max_agents']}. "
-                        "Merge roles or raise the limit in config.")
+        raise OrchError(
+            f"team has {len(specs)} agents; max_agents is {ctx.cfg['max_agents']}. "
+            "Merge roles or raise the limit in config."
+        )
     warns += ownership_overlaps({s["name"]: s.get("owns", []) for s in specs})
     # render + overwrite checks before writing anything
     adir = ctx.agents_dir(scope)
@@ -631,8 +742,10 @@ def create_agents(ctx, specs, scope="run", rid=None, force=False):
         path = adir / f"{name}.md"
         if path.exists():
             if not is_ours(path):
-                raise OrchError(f"{path} exists and was not generated by agent-orchestrator; "
-                                "refusing to overwrite (rename your agent or remove it yourself)")
+                raise OrchError(
+                    f"{path} exists and was not generated by agent-orchestrator; "
+                    "refusing to overwrite (rename your agent or remove it yourself)"
+                )
             if not force:
                 raise OrchError(f"{path} already exists (generated). Use --force to regenerate.")
         children = [names[c["name"]] for c in specs if c.get("parent") == s["name"]]
@@ -649,9 +762,16 @@ def create_agents(ctx, specs, scope="run", rid=None, force=False):
         path.write_text(text)
         prev = reg["agents"].get(name, {})
         reg["agents"][name] = {
-            "path": str(path), "scope": scope, "run": rid, "base": s["name"],
-            "role": s["role"], "extends": s.get("extends"), "created": now(),
-            "status": "available", "spec": s, "history": prev.get("history", []),
+            "path": str(path),
+            "scope": scope,
+            "run": rid,
+            "base": s["name"],
+            "role": s["role"],
+            "extends": s.get("extends"),
+            "created": now(),
+            "status": "available",
+            "spec": s,
+            "history": prev.get("history", []),
         }
     ctx.save_registry(reg_scope, reg)
     return [(name, str(path)) for _, name, path, _ in out], warns, names
@@ -683,16 +803,18 @@ def globs_overlap(a, b):
 def ownership_overlaps(owners):
     warns, keys = [], sorted(owners)
     for i, x in enumerate(keys):
-        for y in keys[i + 1:]:
+        for y in keys[i + 1 :]:
             for a in owners[x]:
                 for b in owners[y]:
                     if globs_overlap(a, b):
-                        warns.append(f"ownership overlap: {x} `{a}` vs {y} `{b}` — never run "
-                                     "these two in the same wave")
+                        warns.append(
+                            f"ownership overlap: {x} `{a}` vs {y} `{b}` — never run these two in the same wave"
+                        )
     return warns
 
 
 # ---------------------------------------------------------------------- plans
+
 
 def extract_plan(text):
     """Accept raw JSON or markdown with a ```json orch-plan fenced block."""
@@ -731,7 +853,7 @@ def verify_rules(tasks, agents):
         if v is not None and not (isinstance(v, list) and all(isinstance(c, str) and c.strip() for c in v)):
             errs.append(f"{t.get('id')}: verify must be a list of shell commands")
         elif not v and is_code_agent(spec):
-            errs.append(f"{t.get('id')}: code task needs `verify` commands (for example [\"pytest -q\"])")
+            errs.append(f'{t.get("id")}: code task needs `verify` commands (for example ["pytest -q"])')
         elif not v and spec and spec.get("owns"):
             warns.append(f"{t.get('id')}: no verify commands: done will rest on the agent's report")
     return errs, warns
@@ -780,8 +902,7 @@ def analyze_plan(tasks, agent_owns, cfg):
     # topological levels (Kahn) -> cycle detection + parallel waves
     level, remaining = {}, dict(ids)
     while remaining:
-        ready = [tid for tid, t in remaining.items()
-                 if all(d in level for d in t.get("depends_on", []))]
+        ready = [tid for tid, t in remaining.items() if all(d in level for d in t.get("depends_on", []))]
         if not ready:
             errs.append(f"dependency cycle among: {sorted(remaining)}")
             break
@@ -796,16 +917,21 @@ def analyze_plan(tasks, agent_owns, cfg):
     for lv in range(max(level.values()) + 1):
         wave = [tid for tid in order if level[tid] == lv]
         for i in range(0, len(wave), maxp):  # split to respect max_parallel
-            waves.append(wave[i:i + maxp])
-    owns = lambda t: t.get("owns") or agent_owns.get(t["agent"], [])
+            waves.append(wave[i : i + maxp])
+
+    def owns(t):
+        return t.get("owns") or agent_owns.get(t["agent"], [])
+
     for wave in waves:
         for i, a in enumerate(wave):
-            for b in wave[i + 1:]:
+            for b in wave[i + 1 :]:
                 for ga in owns(ids[a]):
                     for gb in owns(ids[b]):
                         if globs_overlap(ga, gb):
-                            errs.append(f"tasks {a} and {b} would run in parallel but both own "
-                                        f"`{ga}`/`{gb}`: add a depends_on or split ownership")
+                            errs.append(
+                                f"tasks {a} and {b} would run in parallel but both own "
+                                f"`{ga}`/`{gb}`: add a depends_on or split ownership"
+                            )
     # critical path = longest chain by weight (default 1)
     best = {}
     for tid in sorted(ids, key=lambda x: level[x]):
@@ -856,8 +982,7 @@ def render_tree(agents, title="Orchestrator (main session)", pokes=None):
                 items += [("agent", a, None) for a in groups[g]]
         for i, (kind, x, members) in enumerate(items):
             last = i == len(items) - 1
-            lines.append(prefix + ("└── " if last else "├── ") +
-                         (f"{x} [group]" if kind == "group" else label(x)))
+            lines.append(prefix + ("└── " if last else "├── ") + (f"{x} [group]" if kind == "group" else label(x)))
             nxt = prefix + ("    " if last else "│   ")
             if kind == "group":
                 walk(members, nxt, True)
@@ -878,6 +1003,7 @@ def plan_summary(plan, analysis, pokes=None):
 
 
 # --------------------------------------------------------------- usage budget
+
 
 def budget_cfg(ctx):
     return {**BUDGET, **(ctx.cfg.get("budget") or {})}
@@ -906,8 +1032,10 @@ def estimate_pct(ctx, model, size):
     return b["size_pct"][size] * b["model_factor"].get(model, b["model_factor"]["opus"])
 
 
-USAGE_RE = re.compile(r"Current session:\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?resets\s+"
-                      r"(?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d\d))?\s*([ap]m))?")
+USAGE_RE = re.compile(
+    r"Current session:\s*(\d+(?:\.\d+)?)%\s*used(?:[^\n]*?resets\s+"
+    r"(?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d\d))?\s*([ap]m))?"
+)
 WEEK_RE = re.compile(r"Current week \(all models\):\s*(\d+(?:\.\d+)?)%")
 
 
@@ -935,8 +1063,10 @@ def parse_usage(text, now_ts=None):
         except ValueError:
             pass
     week = WEEK_RE.search(text)
-    return {"five_hour": {"used_percentage": float(m.group(1)), "resets_at": resets},
-            "seven_day": {"used_percentage": float(week.group(1))} if week else {}}
+    return {
+        "five_hour": {"used_percentage": float(m.group(1)), "resets_at": resets},
+        "seven_day": {"used_percentage": float(week.group(1))} if week else {},
+    }
 
 
 def run_usage():
@@ -944,9 +1074,15 @@ def run_usage():
     if os.environ.get("ORCH_NO_USAGE") or not shutil.which("claude"):
         return None
     try:
-        r = subprocess.run(["claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence"],
-                           capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL,
-                           cwd=tempfile.gettempdir(), env={**os.environ, "ORCH_NO_USAGE": "1"})
+        r = subprocess.run(
+            ["claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+            cwd=tempfile.gettempdir(),
+            env={**os.environ, "ORCH_NO_USAGE": "1"},
+        )
         return json.loads(r.stdout).get("result") if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
         return None
@@ -1025,8 +1161,12 @@ def fit(tasks, order, minutes, cost, mins_left, pct_left, remaining=None):
     """Ids to cut so what is left fits the time and budget: lowest priority first, newest first.
     A `must` is cut only when it cannot fit even on its own."""
     remaining = remaining or {}
-    open_ = [k for k in order if tasks[k]["status"] in ("pending", "in_progress")
-             or (tasks[k]["status"] == "failed" and not tasks[k].get("exhausted"))]
+    open_ = [
+        k
+        for k in order
+        if tasks[k]["status"] in ("pending", "in_progress")
+        or (tasks[k]["status"] == "failed" and not tasks[k].get("exhausted"))
+    ]
     cuttable = [k for k in open_ if tasks[k]["status"] != "in_progress" and tasks[k]["agent"] != "orchestrator"]
     rank, cut = effective_priority(tasks), set()
 
@@ -1035,9 +1175,11 @@ def fit(tasks, order, minutes, cost, mins_left, pct_left, remaining=None):
 
         def finish(k):  # longest chain: independent tasks run in parallel
             if k not in end:
-                end[k] = max([finish(d) for d in tasks[k].get("depends_on", []) if d in open_] or [0]) + \
-                    (0 if k in cut else remaining.get(k, minutes[k]))
+                end[k] = max([finish(d) for d in tasks[k].get("depends_on", []) if d in open_] or [0]) + (
+                    0 if k in cut else remaining.get(k, minutes[k])
+                )
             return end[k]
+
         need = max([finish(k) for k in open_ if k not in cut] or [0])
         spend = sum(cost[k] for k in open_ if k not in cut and tasks[k]["agent"] != "orchestrator")
         return need > mins_left + 1e-9 or (pct_left is not None and spend > pct_left + 1e-9)
@@ -1058,12 +1200,10 @@ def fit(tasks, order, minutes, cost, mins_left, pct_left, remaining=None):
             break
         low = min(rank[k] for k in pool)
         level = [k for k in pool if rank[k] == low]
-        leaves = [k for k in level if not any(k in tasks[x].get("depends_on", []) and x not in cut
-                                              for x in cuttable)]
+        leaves = [k for k in level if not any(k in tasks[x].get("depends_on", []) and x not in cut for x in cuttable)]
         cut.add((leaves or level)[-1])
     for k in cuttable:
-        if k not in cut and (mins_left <= 0 or minutes[k] > mins_left
-                             or (pct_left is not None and cost[k] > pct_left)):
+        if k not in cut and (mins_left <= 0 or minutes[k] > mins_left or (pct_left is not None and cost[k] > pct_left)):
             cut |= with_dependents(k)
     return [k for k in order if k in cut]
 
@@ -1082,8 +1222,13 @@ def new_clock(ctx, planned, hours=None, left=None):
         if hours < 0:
             raise OrchError("--hours must be 0 (no limit) or more")
         deadline = t0 + hours * 3600 if hours else None
-    return {"start": t0, "deadline": deadline, "left": None if used is None else 100.0 - used,
-            "planned": planned, "max_added": max(3, math.ceil(planned * 0.2))}
+    return {
+        "start": t0,
+        "deadline": deadline,
+        "left": None if used is None else 100.0 - used,
+        "planned": planned,
+        "max_added": max(3, math.ceil(planned * 0.2)),
+    }
 
 
 def free_budget(ctx, run, left=None):
@@ -1095,8 +1240,7 @@ def free_budget(ctx, run, left=None):
         start = run["clock"].get("left")
         if start is None:
             return None
-        free = start - sum(x.get("est_pct") or 0 for x in run["tasks"].values()
-                           if x["status"] in ("done", "failed"))
+        free = start - sum(x.get("est_pct") or 0 for x in run["tasks"].values() if x["status"] in ("done", "failed"))
     return max(0.0, free - budget_cfg(ctx)["reserve_pct"])
 
 
@@ -1109,8 +1253,11 @@ def enforce_fit(ctx, run, left=None):
     mins_left = (clock_["deadline"] - t0) / 60 if clock_["deadline"] else float("inf")
     minutes = {k: task_minutes(ctx, t) for k, t in tasks.items()}
     cost = {k: task_cost(ctx, t, agents) for k, t in tasks.items()}
-    remaining = {k: max(0.0, (t["due_ts"] - t0) / 60) for k, t in tasks.items()
-                 if t["status"] == "in_progress" and t.get("due_ts")}
+    remaining = {
+        k: max(0.0, (t["due_ts"] - t0) / 60)
+        for k, t in tasks.items()
+        if t["status"] == "in_progress" and t.get("due_ts")
+    }
     cut = fit(tasks, run["order"], minutes, cost, mins_left, free_budget(ctx, run, left), remaining)
     why = "past the deadline" if mins_left <= 0 else "did not fit the time or budget left"
     for k in cut:
@@ -1129,21 +1276,32 @@ def plan_schedule(ctx, tasks, agents, order, hours=None, left=None):
     errs, warns = [], []
     minutes = {k: task_minutes(ctx, t) for k, t in by.items()}
     cost = {k: task_cost(ctx, t, agents) for k, t in by.items()}
-    errs += [f"{k}: needs ≈{c:.0f}% of a window but a session holds {full:.0f}%: split it"
-             for k, c in cost.items() if c > full]
+    errs += [
+        f"{k}: needs ≈{c:.0f}% of a window but a session holds {full:.0f}%: split it"
+        for k, c in cost.items()
+        if c > full
+    ]
     if len(tasks) > 12:
         warns.append(f"{len(tasks)} tasks: split into milestones, each its own run that works end to end")
     if clock_["left"] is None:
-        warns.append("usage unknown: the budget is not limited. Ask the user for the percentage left "
-                     "(/usage) and pass --left")
+        warns.append(
+            "usage unknown: the budget is not limited. Ask the user for the percentage left (/usage) and pass --left"
+        )
     week = ((read_json(ctx.user_orch / "limits.json", {}) or {}).get("seven_day") or {}).get("used_percentage")
     if week is not None and week > 90:
         warns.append(f"weekly limit is {week:.0f}% used")
     t0 = clock_["start"]
     mins_left = (clock_["deadline"] - t0) / 60 if clock_["deadline"] else float("inf")
     pct_left = None if clock_["left"] is None else max(0.0, clock_["left"] - budget_cfg(ctx)["reserve_pct"])
-    pseudo = {k: {"status": "pending", "agent": t.get("agent"), "priority": t.get("priority"),
-                  "depends_on": t.get("depends_on", [])} for k, t in by.items()}
+    pseudo = {
+        k: {
+            "status": "pending",
+            "agent": t.get("agent"),
+            "priority": t.get("priority"),
+            "depends_on": t.get("depends_on", []),
+        }
+        for k, t in by.items()
+    }
     cut = set(fit(pseudo, order, minutes, cost, mins_left, pct_left))
     due, lines = {}, ["", f"{'Task':<8}{'Priority':<10}{'Model':<9}{'Budget':<8}{'Timebox':<9}Due by"]
     for k in order:  # order is topological
@@ -1152,15 +1310,18 @@ def plan_schedule(ctx, tasks, agents, order, hours=None, left=None):
         if k not in cut:
             due[k] = start + minutes[k] * 60
         budget = f"≈{cost[k]:.0f}%" if t.get("size") else "-"
-        lines.append(f"{k:<8}{t.get('priority') or 'must':<10}{task_model(t, agents) or '-':<9}{budget:<8}"
-                     f"{f'{minutes[k]:.0f} min':<9}" +
-                     (" will not fit -> backlog" if k in cut else f" {clock_time(due[k])}"))
+        lines.append(
+            f"{k:<8}{t.get('priority') or 'must':<10}{task_model(t, agents) or '-':<9}{budget:<8}"
+            f"{f'{minutes[k]:.0f} min':<9}" + (" will not fit -> backlog" if k in cut else f" {clock_time(due[k])}")
+        )
     if due and clock_["deadline"] and max(due.values()) > clock_["deadline"]:
         warns.append("even after cutting, the remaining work ends after the deadline: reduce the plan")
-    budget_line = "budget unknown" if clock_["left"] is None else \
-        f"{clock_['left']:.0f}% left ({budget_cfg(ctx)['reserve_pct']}% reserved)"
-    lines.append(f"Deadline {clock_time(clock_['deadline'])} · {budget_line} · "
-                 f"up to {clock_['max_added']} added tasks")
+    budget_line = (
+        "budget unknown"
+        if clock_["left"] is None
+        else f"{clock_['left']:.0f}% left ({budget_cfg(ctx)['reserve_pct']}% reserved)"
+    )
+    lines.append(f"Deadline {clock_time(clock_['deadline'])} · {budget_line} · up to {clock_['max_added']} added tasks")
     return {"errors": errs, "warnings": warns, "lines": lines, "cut": sorted(cut)}
 
 
@@ -1174,8 +1335,9 @@ def clock_status(ctx, run):
     parts = [f"Time: {used_min:.0f} min used"]
     if c["deadline"]:
         left_min = (c["deadline"] - time.time()) / 60
-        parts[0] += f", deadline {clock_time(c['deadline'])} " + \
-            (f"({left_min:.0f} min left)" if left_min > 0 else "(PASSED)")
+        parts[0] += f", deadline {clock_time(c['deadline'])} " + (
+            f"({left_min:.0f} min left)" if left_min > 0 else "(PASSED)"
+        )
     used, _, _ = usage_now(ctx, refresh=False)
     if used is not None:
         parts.append(f"Budget left: {100 - used:.0f}%")
@@ -1209,11 +1371,19 @@ def record_cost(ctx, run, tid, t):
 
 # ------------------------------------------------------ verification of work
 
+
 def run_command(cmd, cwd, timeout):
     """Run one verify command; output goes to a file so a stray child cannot hang us."""
     with tempfile.TemporaryFile("w+", errors="replace") as log:
-        p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=log,
-                             stderr=subprocess.STDOUT, start_new_session=True)
+        p = subprocess.Popen(
+            cmd,
+            shell=True,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
         try:
             code = p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -1286,8 +1456,12 @@ def prepare_done(ctx, a):
             results.append(run_command(cmd, str(cwd), limit))
             if results[-1]["exit"] != 0:
                 break
-        a.verification = {"commands": list(t["verify"]), "results": results, "ts": now(),
-                          "passed": all(r["exit"] == 0 for r in results)}
+        a.verification = {
+            "commands": list(t["verify"]),
+            "results": results,
+            "ts": now(),
+            "passed": all(r["exit"] == 0 for r in results),
+        }
 
 
 def outside_ownership(run, tid, changed):
@@ -1310,8 +1484,7 @@ def exhausted_or_dropped(task):
 def deps_met(run, t):
     """The orchestrator's own wrap-up tasks run on whatever survived: never blocked forever."""
     deps = [run["tasks"][d] for d in t["depends_on"]]
-    return all(d["status"] == "done" or (t["agent"] == "orchestrator" and exhausted_or_dropped(d))
-               for d in deps)
+    return all(d["status"] == "done" or (t["agent"] == "orchestrator" and exhausted_or_dropped(d)) for d in deps)
 
 
 def drop_dependents(run, tid, why):
@@ -1335,8 +1508,12 @@ def drop_dependents(run, tid, why):
 # ponytail: reads Claude Code's transcript files, whose layout is not a promised interface.
 # If it changes, the numbers show as unavailable; nothing else depends on them.
 
-TOKEN_KEYS = {"input": "input_tokens", "output": "output_tokens",
-              "cache_write": "cache_creation_input_tokens", "cache_read": "cache_read_input_tokens"}
+TOKEN_KEYS = {
+    "input": "input_tokens",
+    "output": "output_tokens",
+    "cache_write": "cache_creation_input_tokens",
+    "cache_read": "cache_read_input_tokens",
+}
 
 
 def note_transcript(ctx, rid, path):
@@ -1393,8 +1570,7 @@ def named_in(transcript, run):
             first = f.readline()
     except OSError:
         return None
-    return next((b for b, n in sorted(run.get("names", {}).items(), key=lambda kv: -len(kv[1])) if n in first),
-                None)
+    return next((b for b, n in sorted(run.get("names", {}).items(), key=lambda kv: -len(kv[1])) if n in first), None)
 
 
 def count_tokens(ctx, run, max_age=10):
@@ -1416,8 +1592,7 @@ def count_tokens(ctx, run, max_age=10):
         cache["ts"] = time.time()
         write_json(cache_path, cache)
     names = {v: k for k, v in run.get("names", {}).items()}
-    starts = {e["agent_id"]: e for e in run_events(ctx, rid)
-              if e.get("event") == "SubagentStart" and e.get("agent_id")}
+    starts = {e["agent_id"]: e for e in run_events(ctx, rid) if e.get("event") == "SubagentStart" and e.get("agent_id")}
     by_agent, by_task = {}, {}
     for path, state in cache.get("files", {}).items():
         totals = state.get("totals") or {}
@@ -1426,7 +1601,7 @@ def count_tokens(ctx, run, max_age=10):
             continue
         name, aid = "manager", None
         if Path(path).parent.name == "subagents":
-            aid = Path(path).stem[len("agent-"):]
+            aid = Path(path).stem[len("agent-") :]
             kind = (starts.get(aid) or {}).get("agent_type")
             if kind not in names and "role" not in state:
                 state["role"] = named_in(path, run)  # a general-purpose fallback running our definition
@@ -1441,9 +1616,12 @@ def count_tokens(ctx, run, max_age=10):
             if aid and t["agent"] == name and t.get("started") and t["started"] <= when <= (t.get("finished") or "~"):
                 by_task[tid] = by_task.get(tid, 0) + total
                 break
-    return {"by_agent": by_agent, "by_task": by_task,
-            "total": {k: sum(r[k] for r in by_agent.values()) for k in [*TOKEN_KEYS, "total"]},
-            "available": bool(by_agent)}
+    return {
+        "by_agent": by_agent,
+        "by_task": by_task,
+        "total": {k: sum(r[k] for r in by_agent.values()) for k in [*TOKEN_KEYS, "total"]},
+        "available": bool(by_agent),
+    }
 
 
 def short(n):
@@ -1479,9 +1657,16 @@ th{color:var(--dim);font-weight:400;text-transform:uppercase;border-bottom:1px d
 td.t{white-space:normal;min-width:180px}ul{margin:0;padding:0;list-style:none;overflow-wrap:anywhere}
 li::before{content:"> ";color:var(--dim)}p{margin:6px 0 0}
 """
-STATE = {"done": ("✓", "done", "ok"), "in_progress": ("▶", "running", "run"), "failed": ("✗", "failed", "bad"),
-         "pending": ("○", "waiting", "dim"), "ready": ("○", "ready", "dim"), "blocked": ("‖", "blocked", "warn"),
-         "skipped": ("–", "skipped", "dim"), "cut": ("✂", "cut", "warn")}
+STATE = {
+    "done": ("✓", "done", "ok"),
+    "in_progress": ("▶", "running", "run"),
+    "failed": ("✗", "failed", "bad"),
+    "pending": ("○", "waiting", "dim"),
+    "ready": ("○", "ready", "dim"),
+    "blocked": ("‖", "blocked", "warn"),
+    "skipped": ("–", "skipped", "dim"),
+    "cut": ("✂", "cut", "warn"),
+}
 
 
 def e(value):
@@ -1523,19 +1708,33 @@ def render_dashboard(ctx, run):
     else:
         health = ("ok", "✓ on track")
     cards = [
-        card("Session limit", f"{used:.0f}% used" if used is not None else "unavailable",
-             bar((used or 0) / 100),
-             f'<div class="dim">{e(f"week {week:.0f}%" if week is not None else why)}</div>'),
-        card("Deadline", e(clock_time(deadline)) if deadline else "none",
-             f'<div class="dim" data-deadline="{int(deadline)}"></div>' if deadline else "",
-             f'<div class="{health[0]}">{e(health[1])}</div>'),
-        card("Progress", f"{done} of {len(tasks)} done", bar(done / max(1, len(tasks))),
-             f'<div class="dim">{len(running)} running · {len(cut)} cut · {len(run.get("backlog", []))} backlog · '
-             f'added {sum(bool(t.get("added")) for t in tasks.values())}/{clock_.get("max_added", "-")}</div>'),
-        card("Tokens this run", e(short(tokens["total"]["total"])) if tokens["available"] else "unavailable",
-             f'<div class="dim">{e(short(tokens["total"]["output"]))} output · '
-             f'{e(short(tokens["total"]["cache_read"]))} cache read</div>' if tokens["available"]
-             else '<div class="dim">no transcript seen yet</div>'),
+        card(
+            "Session limit",
+            f"{used:.0f}% used" if used is not None else "unavailable",
+            bar((used or 0) / 100),
+            f'<div class="dim">{e(f"week {week:.0f}%" if week is not None else why)}</div>',
+        ),
+        card(
+            "Deadline",
+            e(clock_time(deadline)) if deadline else "none",
+            f'<div class="dim" data-deadline="{int(deadline)}"></div>' if deadline else "",
+            f'<div class="{health[0]}">{e(health[1])}</div>',
+        ),
+        card(
+            "Progress",
+            f"{done} of {len(tasks)} done",
+            bar(done / max(1, len(tasks))),
+            f'<div class="dim">{len(running)} running · {len(cut)} cut · {len(run.get("backlog", []))} backlog · '
+            f"added {sum(bool(t.get('added')) for t in tasks.values())}/{clock_.get('max_added', '-')}</div>",
+        ),
+        card(
+            "Tokens this run",
+            e(short(tokens["total"]["total"])) if tokens["available"] else "unavailable",
+            f'<div class="dim">{e(short(tokens["total"]["output"]))} output · '
+            f"{e(short(tokens['total']['cache_read']))} cache read</div>"
+            if tokens["available"]
+            else '<div class="dim">no transcript seen yet</div>',
+        ),
     ]
 
     problems = [f"hook or dashboard error: {x}" for x in hook_errors(ctx)]
@@ -1553,8 +1752,9 @@ def render_dashboard(ctx, run):
             minutes = (t0 - (t["due_ts"] - task_minutes(ctx, t) * 60)) / 60
         elif t.get("started") and t.get("finished"):
             fmt = "%Y-%m-%dT%H:%M:%S%z"
-            minutes = (datetime.datetime.strptime(t["finished"], fmt)
-                       - datetime.datetime.strptime(t["started"], fmt)).total_seconds() / 60
+            minutes = (
+                datetime.datetime.strptime(t["finished"], fmt) - datetime.datetime.strptime(t["started"], fmt)
+            ).total_seconds() / 60
         return minutes
 
     wave_of = {k: i for i, wave in enumerate(run.get("waves", []), 1) for k in wave}
@@ -1567,56 +1767,78 @@ def render_dashboard(ctx, run):
         timing = f"{used_time}/{box:.0f}m" if t.get("due_ts") or minutes is None else f"{used_time}m"
         waits = ", ".join(d for d in t["depends_on"] if tasks[d]["status"] != "done")
         pr = f"#{t['pr']['number']} {t['pr']['state']}" if t.get("pr") else ""
-        cells = [wave_of.get(k, "+"), None, f"{k} {t['title']}", who(t), task_model(t, agents) or "-",
-                 timing,
-                 short(tokens["by_task"][k]) if k in tokens["by_task"] else "–",
-                 clock_time(t["due_ts"]) if t.get("due_ts") else "–",
-                 t.get("cut") or (f"waits on {waits}" if waits and view[k] in ("pending", "blocked") else ""), pr]
-        rows.append("<tr>" + "".join(
-            f'<td class="{tone}">{icon} {word}</td>' if i == 1 else
-            f'<td class="t">{e(c)}</td>' if i == 2 else f"<td>{e(c)}</td>" for i, c in enumerate(cells)) + "</tr>")
+        cells = [
+            wave_of.get(k, "+"),
+            None,
+            f"{k} {t['title']}",
+            who(t),
+            task_model(t, agents) or "-",
+            timing,
+            short(tokens["by_task"][k]) if k in tokens["by_task"] else "–",
+            clock_time(t["due_ts"]) if t.get("due_ts") else "–",
+            t.get("cut") or (f"waits on {waits}" if waits and view[k] in ("pending", "blocked") else ""),
+            pr,
+        ]
+        rows.append(
+            "<tr>"
+            + "".join(
+                f'<td class="{tone}">{icon} {word}</td>'
+                if i == 1
+                else f'<td class="t">{e(c)}</td>'
+                if i == 2
+                else f"<td>{e(c)}</td>"
+                for i, c in enumerate(cells)
+            )
+            + "</tr>"
+        )
         if t["status"] == "in_progress":
             action = last.get(run["names"].get(t["agent"]))
             note = f"{action['what']} at {action['ts'][11:19]}" if action else "no activity recorded yet"
             now_rows.append(
                 f'<p><b>{e(k)} {e(t["title"])}</b> <span class="dim">{e(who(t))} · '
-                f'{e(task_model(t, agents) or "-")}</span></p>'
+                f"{e(task_model(t, agents) or '-')}</span></p>"
                 + (bar((minutes or 0) / box) if t.get("due_ts") else "")
                 + '<div class="dim">'
                 + (f"{(minutes or 0):.0f} of {box:.0f} min" if t.get("due_ts") else "no time limit recorded")
-                + f' · {e(note)}</div>')
+                + f" · {e(note)}</div>"
+            )
 
     most = max([r["total"] for r in tokens["by_agent"].values()] or [1])
     token_rows = "".join(
         f"<tr><td>{e(n)}</td><td>{bar(r['total'] / most)}</td><td>{e(short(r['total']))}</td>"
         f"<td class='dim'>{e(short(r['output']))} out</td></tr>"
-        for n, r in sorted(tokens["by_agent"].items(), key=lambda kv: -kv[1]["total"]))
+        for n, r in sorted(tokens["by_agent"].items(), key=lambda kv: -kv[1]["total"])
+    )
 
     def describe(x):
         extra = x.get("task") or x.get("agent_type") or x.get("agent") or ""
         return f"{x.get('ts', '')[11:19]}  {x.get('event', '').replace('_', ' ')} {extra} {x.get('what', '')}"
 
     def listing(items, empty):
-        return "<ul>" + "".join(f"<li>{e(x)}</li>" for x in items) + "</ul>" if items \
+        return (
+            "<ul>" + "".join(f"<li>{e(x)}</li>" for x in items) + "</ul>"
+            if items
             else f'<div class="dim">{e(empty)}</div>'
+        )
 
     status = run["status"].upper()
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="3"><title>{e(run['title'])}</title><style>{DASH_CSS}</style></head><body><main>
-<div class="prompt"><b>$</b> orch dashboard --run {e(run['id'])}<span class="cursor"></span></div>
-<header><h1>{e(run['title'])} <span class="dim">run {e(run['id'])}</span></h1>
-<div><b>{e(status)}</b> <span class="dim">updated {e(time.strftime('%H:%M:%S'))}</span></div></header>
-<div class="grid">{''.join(cards)}</div>
-<section><h2>Problems</h2>{listing(problems[-12:], 'none')}</section>
-<section><h2>Running now</h2>{''.join(now_rows) or '<div class="dim">nothing is running</div>'}</section>
+<meta http-equiv="refresh" content="3"><title>{e(run["title"])}</title><style>{DASH_CSS}</style></head><body><main>
+<div class="prompt"><b>$</b> orch dashboard --run {e(run["id"])}<span class="cursor"></span></div>
+<header><h1>{e(run["title"])} <span class="dim">run {e(run["id"])}</span></h1>
+<div><b>{e(status)}</b> <span class="dim">updated {e(time.strftime("%H:%M:%S"))}</span></div></header>
+<div class="grid">{"".join(cards)}</div>
+<section><h2>Problems</h2>{listing(problems[-12:], "none")}</section>
+<section><h2>Running now</h2>{"".join(now_rows) or '<div class="dim">nothing is running</div>'}</section>
 <section><h2>Plan</h2><div class="scroll"><table><thead><tr><th>Wave</th><th>Status</th><th>Task</th>
 <th>Agent</th><th>Model</th><th>Time</th><th>Tokens</th><th>Due</th><th>Note</th><th>PR</th></tr></thead>
-<tbody>{''.join(rows)}</tbody></table></div></section>
-<section><h2>Tokens by agent</h2>{f'<table>{token_rows}</table>' if token_rows
-    else '<div class="dim">unavailable</div>'}</section>
-<div class="grid"><section><h2>Backlog and cut</h2>{listing(run.get('backlog', []), 'empty')}</section>
-<section><h2>Activity</h2>{listing([describe(x) for x in reversed(events[-12:])], 'nothing yet')}</section></div>
+<tbody>{"".join(rows)}</tbody></table></div></section>
+<section><h2>Tokens by agent</h2>{
+        f"<table>{token_rows}</table>" if token_rows else '<div class="dim">unavailable</div>'
+    }</section>
+<div class="grid"><section><h2>Backlog and cut</h2>{listing(run.get("backlog", []), "empty")}</section>
+<section><h2>Activity</h2>{listing([describe(x) for x in reversed(events[-12:])], "nothing yet")}</section></div>
 </main><script>
 for (const el of document.querySelectorAll("[data-deadline]")) {{
   const tick = () => {{ const m = Math.round((el.dataset.deadline - Date.now() / 1000) / 60);
@@ -1663,7 +1885,11 @@ def cmd_dashboard(ctx, a):
 
 def cmd_usage(ctx, a):
     used, reset, why = usage_now(ctx)
-    print(f"session: {used:.0f}% used, resets {clock_time(reset)}" if used is not None else f"session: unavailable ({why})")
+    print(
+        f"session: {used:.0f}% used, resets {clock_time(reset)}"
+        if used is not None
+        else f"session: unavailable ({why})"
+    )
     week = ((read_json(ctx.user_orch / "limits.json", {}) or {}).get("seven_day") or {}).get("used_percentage")
     if week is not None:
         print(f"week: {week:.0f}% used")
@@ -1679,6 +1905,7 @@ def cmd_usage(ctx, a):
 
 
 # ----------------------------------------------------------------- run state
+
 
 def new_run_id(title):
     slug = re.sub(r"[^a-z0-9]+", "", (title or "run").lower())[:10] or "run"
@@ -1696,8 +1923,9 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours
     if active and not force:
         r = read_json(ctx.run_dir(active) / "run.json", {})
         if r.get("status") == "active":
-            raise OrchError(f"run {active} is still active; resume it, or `run close` it first "
-                            "(or pass --force to start another)")
+            raise OrchError(
+                f"run {active} is still active; resume it, or `run close` it first (or pass --force to start another)"
+            )
     agents = [resolve_spec(ctx, a) for a in plan["team"]["agents"]]
     analysis = analyze_plan(plan["tasks"], {a["name"]: a.get("owns", []) for a in agents}, ctx.cfg)
     verrs, vwarns = verify_rules(plan["tasks"], agents)
@@ -1713,17 +1941,36 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours
         raise OrchError("invalid plan:\n  " + "\n  ".join(analysis["errors"]))
     created, warns, names = create_agents(ctx, agents, "run", rid) if agents else ([], [], {})
     run = {
-        "id": rid, "title": title, "created": now(), "status": "active",
+        "id": rid,
+        "title": title,
+        "created": now(),
+        "status": "active",
         "plan_file": str(plan_file) if plan_file else None,
         "limits": {k: ctx.cfg.get(k) for k in ("max_agents", "max_parallel", "max_depth", "max_retries")},
-        "team": {"agents": agents}, "names": names, "waves": analysis["waves"],
-        "critical_path": analysis["critical_path"], "order": [t["id"] for t in plan["tasks"]],
-        "tasks": {t["id"]: {
-            "title": t["title"], "agent": t["agent"], "depends_on": t.get("depends_on", []),
-            "owns": t.get("owns"), "description": t.get("description", ""),
-            "acceptance": t.get("acceptance", []), "model": t.get("model"), "size": t.get("size"),
-            "verify": t.get("verify") or [], "priority": t.get("priority"), "minutes": t.get("minutes"),
-            "status": "pending", "attempts": 0, "history": []} for t in plan["tasks"]},
+        "team": {"agents": agents},
+        "names": names,
+        "waves": analysis["waves"],
+        "critical_path": analysis["critical_path"],
+        "order": [t["id"] for t in plan["tasks"]],
+        "tasks": {
+            t["id"]: {
+                "title": t["title"],
+                "agent": t["agent"],
+                "depends_on": t.get("depends_on", []),
+                "owns": t.get("owns"),
+                "description": t.get("description", ""),
+                "acceptance": t.get("acceptance", []),
+                "model": t.get("model"),
+                "size": t.get("size"),
+                "verify": t.get("verify") or [],
+                "priority": t.get("priority"),
+                "minutes": t.get("minutes"),
+                "status": "pending",
+                "attempts": 0,
+                "history": [],
+            }
+            for t in plan["tasks"]
+        },
     }
     if "git" in plan:
         run["git"] = {"config": plan["git"]}
@@ -1799,10 +2046,13 @@ def status_text(ctx, run, full=False):
     done = sum(1 for s in view.values() if s in ("done", "skipped"))
     pct = int(100 * done / total) if total else 100
     starts, stops = spawn_events(ctx, run["id"])
-    out = [f"PROJECT: {run['title']}   (run {run['id']}, {run['status'].upper()})",
-           f"Progress: {done}/{total} tasks ({pct}%)   "
-           f"Verified subagent spawns (hook log): {len(starts)} started, {len(stops)} finished",
-           clock_status(ctx, run), ""]
+    out = [
+        f"PROJECT: {run['title']}   (run {run['id']}, {run['status'].upper()})",
+        f"Progress: {done}/{total} tasks ({pct}%)   "
+        f"Verified subagent spawns (hook log): {len(starts)} started, {len(stops)} finished",
+        clock_status(ctx, run),
+        "",
+    ]
     out.append("| Agent | Responsibility | Status |")
     out.append("|---|---|---|")
     bases = [a["name"] for a in run["team"]["agents"]]
@@ -1811,8 +2061,9 @@ def status_text(ctx, run, full=False):
     pokes = poke_names(ctx, run["team"]["agents"], run)
     for a in run["team"]["agents"]:
         poke = f"{pokes[a['name']]} · " if a["name"] in pokes else ""
-        out.append(f"| {poke}{run['names'].get(a['name'], a['name'])} | {a.get('role', '')} | "
-                   f"{agent_status(run, a['name'])} |")
+        out.append(
+            f"| {poke}{run['names'].get(a['name'], a['name'])} | {a.get('role', '')} | {agent_status(run, a['name'])} |"
+        )
     if "orchestrator" in bases:
         out.append(f"| orchestrator | integration / validation | {agent_status(run, 'orchestrator')} |")
     gaton = git_on(ctx, run)
@@ -1822,10 +2073,11 @@ def status_text(ctx, run, full=False):
         pr_note = f" PR #{t['pr']['number']} {t['pr']['state']}" if gaton and t.get("pr") else ""
         if t.get("unverified"):
             pr_note += " UNVERIFIED"
-        out.append(f"| {tid} | {t['title']} | {t['agent']} | {view[tid].upper()}{pr_note} | "
-                   f"{t['attempts']} | {', '.join(t['depends_on']) or '-'} |")
-    groups = {s: [t for t, v in view.items() if v == s] for s in
-              ("ready", "in_progress", "failed", "blocked")}
+        out.append(
+            f"| {tid} | {t['title']} | {t['agent']} | {view[tid].upper()}{pr_note} | "
+            f"{t['attempts']} | {', '.join(t['depends_on']) or '-'} |"
+        )
+    groups = {s: [t for t, v in view.items() if v == s] for s in ("ready", "in_progress", "failed", "blocked")}
     out.append("")
     out.append("Ready to start: " + (", ".join(groups["ready"]) or "-"))
     out.append("In progress:    " + (", ".join(groups["in_progress"]) or "-"))
@@ -1835,8 +2087,7 @@ def status_text(ctx, run, full=False):
         out += ["", "Backlog (not done):"] + [f"- {x}" for x in run["backlog"]]
     problems = hook_errors(ctx)
     if problems:
-        out += ["", "PROBLEMS: hooks failed, so ownership checks may not have run:"] + \
-            [f"- {x}" for x in problems]
+        out += ["", "PROBLEMS: hooks failed, so ownership checks may not have run:"] + [f"- {x}" for x in problems]
     if full:
         out += ["", "## Task reports"]
         for tid in run["order"]:
@@ -1855,8 +2106,7 @@ def status_text(ctx, run, full=False):
 
 
 def parse_report(text):
-    m = re.search(r"```\s*ORCH_REPORT\s*\n(.*?)\n```", text, re.S) or \
-        re.search(r"```json\s*\n(.*?)\n```", text, re.S)
+    m = re.search(r"```\s*ORCH_REPORT\s*\n(.*?)\n```", text, re.S) or re.search(r"```json\s*\n(.*?)\n```", text, re.S)
     raw = m.group(1) if m else text.strip()
     try:
         rep = json.loads(raw)
@@ -1897,7 +2147,7 @@ def glob_re(g):
         elif g[i] in "*?":
             out, i = out + ("[^/]*" if g[i] == "*" else "[^/]"), i + 1
         elif end > 0:
-            cls = g[i + 1:end].replace("\\", "\\\\")
+            cls = g[i + 1 : end].replace("\\", "\\\\")
             out, i = out + "[" + ("^" + cls[1:] if cls.startswith("!") else cls) + "]", end + 1
         else:
             out, i = out + re.escape(g[i]), i + 1
@@ -1924,6 +2174,7 @@ def denied_by(path, globs):
 
 # ---------------------------------------------------------------- commands
 
+
 def out(obj, as_json):
     print(json.dumps(obj, indent=2) if as_json else obj)
 
@@ -1934,62 +2185,104 @@ def cmd_env(ctx, a):
             return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return ""
+
     entry = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "")
     inside = os.environ.get("CLAUDECODE") == "1"
-    surface = {"cli": "Claude Code CLI", "claude-vscode": "Claude Code VS Code extension",
-               "claude-desktop": "Claude Desktop (Code tab)"}.get(
-        entry, f"Claude Code ({entry})" if entry else
-        ("Claude Code (entrypoint unknown)" if inside else "not inside Claude Code"))
+    surface = {
+        "cli": "Claude Code CLI",
+        "claude-vscode": "Claude Code VS Code extension",
+        "claude-desktop": "Claude Desktop (Code tab)",
+    }.get(
+        entry,
+        f"Claude Code ({entry})"
+        if entry
+        else ("Claude Code (entrypoint unknown)" if inside else "not inside Claude Code"),
+    )
     settings = []
-    for p in (ctx.cfgdir / "settings.json", ctx.project / ".claude" / "settings.json",
-              ctx.project / ".claude" / "settings.local.json"):
+    for p in (
+        ctx.cfgdir / "settings.json",
+        ctx.project / ".claude" / "settings.json",
+        ctx.project / ".claude" / "settings.local.json",
+    ):
         s = read_json(p, None) if p.exists() else None
         if isinstance(s, dict):
             settings.append((p, s))
     teams = os.environ.get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS") == "1" or any(
-        str((s.get("env") or {}).get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS")) == "1" for _, s in settings)
-    plugin = any(any(k.startswith("agent-orchestrator") and v for k, v in
-                     (s.get("enabledPlugins") or {}).items()) for _, s in settings)
+        str((s.get("env") or {}).get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS")) == "1" for _, s in settings
+    )
+    plugin = any(
+        any(k.startswith("agent-orchestrator") and v for k, v in (s.get("enabledPlugins") or {}).items())
+        for _, s in settings
+    )
     hooks_in_settings = any("orch.py" in json.dumps(s.get("hooks", {})) for _, s in settings)
     via = "plugin" if IN_PLUGIN else "skill directory"
     git = run(["git", "-C", str(ctx.project), "rev-parse", "--is-inside-work-tree"]) == "true"
     depth = os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "3 (default)")
     agents_dir = ctx.project / ".claude" / "agents"
     info = {
-        "orchestrator_version": VERSION, "python": sys.version.split()[0],
+        "orchestrator_version": VERSION,
+        "python": sys.version.split()[0],
         "claude_version": run(["claude", "--version"]) or "unknown (claude not on PATH)",
-        "surface": surface, "entrypoint": entry or None, "inside_claude_code": inside,
-        "project": str(ctx.project), "skill_dir": str(SKILL_DIR), "installed_via": via,
-        "plugin_enabled": plugin, "hooks_in_settings": hooks_in_settings,
-        "agent_teams_flag": teams, "max_spawn_depth": depth, "git_repo": git,
+        "surface": surface,
+        "entrypoint": entry or None,
+        "inside_claude_code": inside,
+        "project": str(ctx.project),
+        "skill_dir": str(SKILL_DIR),
+        "installed_via": via,
+        "plugin_enabled": plugin,
+        "hooks_in_settings": hooks_in_settings,
+        "agent_teams_flag": teams,
+        "max_spawn_depth": depth,
+        "git_repo": git,
         "project_agents_dir_exists": agents_dir.is_dir(),
         "config": ctx.cfg,
     }
     caps = [
-        ("Subagents (Agent tool)", "yes" if inside else "no",
-         "claude.ai / no Agent tool: run the plan yourself role-by-role and SAY no agents were spawned"),
-        ("Runtime agent files hot-reload", "yes" if agents_dir.is_dir() else "after restart",
-         "if a generated agent is 'not found': spawn general-purpose with `orch.py agent prompt NAME`"),
+        (
+            "Subagents (Agent tool)",
+            "yes" if inside else "no",
+            "claude.ai / no Agent tool: run the plan yourself role-by-role and SAY no agents were spawned",
+        ),
+        (
+            "Runtime agent files hot-reload",
+            "yes" if agents_dir.is_dir() else "after restart",
+            "if a generated agent is 'not found': spawn general-purpose with `orch.py agent prompt NAME`",
+        ),
         ("Nested delegation", f"depth {depth}", "flatten: orchestrator delegates directly"),
-        ("Agent teams", "flag on (interactive sessions only)" if teams else "off",
-         "subagents + orch.py task state (teams are unavailable in -p, SDK, Desktop)"),
-        ("Plan Mode auto-trigger hook", "yes" if (plugin or hooks_in_settings or IN_PLUGIN) else "not detected",
-         "invoke /orchestrate manually or install hooks: install.py"),
+        (
+            "Agent teams",
+            "flag on (interactive sessions only)" if teams else "off",
+            "subagents + orch.py task state (teams are unavailable in -p, SDK, Desktop)",
+        ),
+        (
+            "Plan Mode auto-trigger hook",
+            "yes" if (plugin or hooks_in_settings or IN_PLUGIN) else "not detected",
+            "invoke /orchestrate manually or install hooks: install.py",
+        ),
         ("Worktree isolation", "yes" if git else "no (not a git repo)", "rely on file ownership"),
-        ("Ownership enforcement hook", "yes" if (plugin or hooks_in_settings or IN_PLUGIN) else "not detected",
-         "ownership is instruction-only; audit with `task done` report"),
+        (
+            "Ownership enforcement hook",
+            "yes" if (plugin or hooks_in_settings or IN_PLUGIN) else "not detected",
+            "ownership is instruction-only; audit with `task done` report",
+        ),
     ]
     if a.json:
         info["capabilities"] = [{"capability": c, "status": s, "fallback": f} for c, s, f in caps]
         return out(info, True)
-    lines = [f"agent-orchestrator {VERSION} | {surface} | {info['claude_version']} | python {info['python']}",
-             f"project: {ctx.project}  (git: {'yes' if git else 'no'})",
-             f"skill: {SKILL_DIR} (via {via})", "",
-             "| Capability | Status | Fallback |", "|---|---|---|"]
+    lines = [
+        f"agent-orchestrator {VERSION} | {surface} | {info['claude_version']} | python {info['python']}",
+        f"project: {ctx.project}  (git: {'yes' if git else 'no'})",
+        f"skill: {SKILL_DIR} (via {via})",
+        "",
+        "| Capability | Status | Fallback |",
+        "|---|---|---|",
+    ]
     lines += [f"| {c} | {s} | {f} |" for c, s, f in caps]
     lines.append("")
-    lines.append("limits: " + ", ".join(f"{k}={ctx.cfg.get(k)}" for k in
-                                        ("max_agents", "max_parallel", "max_depth", "max_retries")))
+    lines.append(
+        "limits: "
+        + ", ".join(f"{k}={ctx.cfg.get(k)}" for k in ("max_agents", "max_parallel", "max_depth", "max_retries"))
+    )
     print("\n".join(lines))
 
 
@@ -2003,8 +2296,9 @@ def doctor_problems(ctx, run=None):
         problems.append(f"{probe} is not writable: run state cannot be saved")
     seen = ctx.user_orch / "hook_seen"
     if not seen.exists() or time.time() - seen.stat().st_mtime > 86400:
-        problems.append("no hook has run in the last day: ownership checks may be off "
-                        "(enable the plugin, or run install.py skill)")
+        problems.append(
+            "no hook has run in the last day: ownership checks may be off (enable the plugin, or run install.py skill)"
+        )
     if not (ctx.project / ".git").exists():
         problems.append("not a git repository: changed-file checks and worktrees are off")
     if git_cfg(ctx, run).get("enabled") and not shutil.which("gh"):
@@ -2024,15 +2318,20 @@ def cmd_init(ctx, a):
     for d in (ctx.runs(), ctx.project / ".claude" / "agents"):
         d.mkdir(parents=True, exist_ok=True)
     print(f"initialized {ctx.orch} and {ctx.project / '.claude' / 'agents'}")
-    print("note: if .claude/agents/ did not exist when this session started, generated agents "
-          "may need a restart (or use the general-purpose fallback).")
+    print(
+        "note: if .claude/agents/ did not exist when this session started, generated agents "
+        "may need a restart (or use the general-purpose fallback)."
+    )
 
 
 def cmd_agent(ctx, a):
     if a.action == "create":
         data = json.loads(load_input(a.spec))
-        specs = data["agents"] if isinstance(data, dict) and "agents" in data else \
-            (data if isinstance(data, list) else [data])
+        specs = (
+            data["agents"]
+            if isinstance(data, dict) and "agents" in data
+            else (data if isinstance(data, list) else [data])
+        )
         rid = a.run or (ctx.active_id() if a.scope == "run" else None)
         created, warns, _ = create_agents(ctx, specs, a.scope, rid, a.force)
         for n, p in created:
@@ -2055,7 +2354,9 @@ def cmd_agent(ctx, a):
                 e, w = validate_frontmatter(fm, ctx.cfg)
                 if not body.strip():
                     w.append("empty body: the agent has no system prompt")
-                w += lint_text("description", fm.get("description", "") if isinstance(fm.get("description"), str) else "")
+                w += lint_text(
+                    "description", fm.get("description", "") if isinstance(fm.get("description"), str) else ""
+                )
             except (OrchError, OSError) as ex:
                 e, w = [str(ex)], []
             bad += bool(e)
@@ -2073,14 +2374,25 @@ def cmd_agent(ctx, a):
                 fails = sum(1 for h in e.get("history", []) if h["result"] == "failed")
                 ok = sum(1 for h in e.get("history", []) if h["result"] == "done")
                 exists = Path(e["path"]).exists()
-                rows.append({"name": n, "scope": e["scope"], "run": e.get("run"), "role": e["role"],
-                             "status": e["status"] if exists else "removed", "done": ok, "failed": fails})
+                rows.append(
+                    {
+                        "name": n,
+                        "scope": e["scope"],
+                        "run": e.get("run"),
+                        "role": e["role"],
+                        "status": e["status"] if exists else "removed",
+                        "done": ok,
+                        "failed": fails,
+                    }
+                )
         if a.json:
             return out(rows, True)
         print("| Agent | Scope | Run | Role | Status | Done | Failed |\n|---|---|---|---|---|---|---|")
         for r in rows:
-            print(f"| {r['name']} | {r['scope']} | {r['run'] or '-'} | {r['role']} | {r['status']} | "
-                  f"{r['done']} | {r['failed']} |")
+            print(
+                f"| {r['name']} | {r['scope']} | {r['run'] or '-'} | {r['role']} | {r['status']} | "
+                f"{r['done']} | {r['failed']} |"
+            )
         for d in (ctx.agents_dir("project"), ctx.agents_dir("user")):
             if d.is_dir():
                 others = [p.stem for p in d.glob("*.md") if not is_ours(p)]
@@ -2109,8 +2421,10 @@ def cmd_agent(ctx, a):
             raise OrchError(f"agent {a.names[0]!r} not found")
         fm, body = parse_frontmatter(p.read_text())
         body = re.sub(r"^<!-- agent-orchestrator:generated.*?-->\n?", "", body.lstrip(), flags=re.S)
-        print(f"<agent-definition name=\"{fm['name']}\">\n{body.strip()}\n</agent-definition>\n\n"
-              "Follow the agent definition above as your role for this task.")
+        print(
+            f'<agent-definition name="{fm["name"]}">\n{body.strip()}\n</agent-definition>\n\n'
+            "Follow the agent definition above as your role for this task."
+        )
     elif a.action == "promote":
         scope, entry = ctx.find_registered(a.names[0])
         if not entry:
@@ -2174,20 +2488,25 @@ def cmd_plan(ctx, a):
         pgit = (run.get("git") or {}).get("config")
     if pgit is not None:
         an["errors"] += validate_git_cfg(pgit)
-        if isinstance(pgit, dict) and {**(ctx.cfg.get("git") or {}), **pgit}.get("enabled") and \
-                not any(s.get("extends") == "reviewer" for s in agents):
+        if (
+            isinstance(pgit, dict)
+            and {**(ctx.cfg.get("git") or {}), **pgit}.get("enabled")
+            and not any(s.get("extends") == "reviewer" for s in agents)
+        ):
             an["warnings"].append("git.enabled but no reviewer in team")
     if not an["errors"] and a.file and not a.run and a.hours != 0:
-        sched = plan_schedule(ctx, plan["tasks"], agents, [k for w in an["waves"] for k in w],
-                              a.hours, a.left)
+        sched = plan_schedule(ctx, plan["tasks"], agents, [k for w in an["waves"] for k in w], a.hours, a.left)
         an["errors"] += sched["errors"]
         an["warnings"] += sched["warnings"]
         an["schedule"], an["cut"] = sched["lines"], sched["cut"]
     if a.json:
         out(an, True)
     else:
-        print(plan_summary(plan, an, poke_names(ctx, agents, {"git": {"config": pgit or {}}}))
-              if not an["errors"] else "PLAN INVALID")
+        print(
+            plan_summary(plan, an, poke_names(ctx, agents, {"git": {"config": pgit or {}}}))
+            if not an["errors"]
+            else "PLAN INVALID"
+        )
         if not an["errors"]:
             for line in an.get("schedule", []):
                 print(line)
@@ -2198,9 +2517,11 @@ def cmd_plan(ctx, a):
         if a.mermaid and not an["errors"]:
             print("\n```mermaid\nflowchart LR")
             for t in plan["tasks"]:
-                print(f"  {t['id'].replace('.', '_').replace('-', '_')}[\"{t['id']}: {t['title']} ({t['agent']})\"]")
+                print(f'  {t["id"].replace(".", "_").replace("-", "_")}["{t["id"]}: {t["title"]} ({t["agent"]})"]')
                 for d in t.get("depends_on", []):
-                    print(f"  {d.replace('.', '_').replace('-', '_')} --> {t['id'].replace('.', '_').replace('-', '_')}")
+                    print(
+                        f"  {d.replace('.', '_').replace('-', '_')} --> {t['id'].replace('.', '_').replace('-', '_')}"
+                    )
             print("```")
     if an["errors"]:
         raise OrchError(f"{len(an['errors'])} plan error(s)")
@@ -2212,14 +2533,19 @@ def cmd_run(ctx, a):
             plan = extract_plan(load_input(a.from_plan))
         else:
             raise OrchError("run init needs --from-plan FILE (markdown with orch-plan block, or JSON)")
-        run, warns = init_run(ctx, plan, a.title, a.id, a.from_plan if a.from_plan != "-" else None, a.force,
-                              a.hours, a.left)
-        print(f"run {run['id']} initialized and active: {len(run['tasks'])} tasks, "
-              f"{len(run['team']['agents'])} agents")
+        run, warns = init_run(
+            ctx, plan, a.title, a.id, a.from_plan if a.from_plan != "-" else None, a.force, a.hours, a.left
+        )
+        print(f"run {run['id']} initialized and active: {len(run['tasks'])} tasks, {len(run['team']['agents'])} agents")
         for base, name in run["names"].items():
-            print(f"  agent {base:<18} -> subagent_type \"{name}\"")
-        print(plan_summary(run, {"waves": run["waves"], "critical_path": run["critical_path"]},
-                           poke_names(ctx, run["team"]["agents"], run)))
+            print(f'  agent {base:<18} -> subagent_type "{name}"')
+        print(
+            plan_summary(
+                run,
+                {"waves": run["waves"], "critical_path": run["critical_path"]},
+                poke_names(ctx, run["team"]["agents"], run),
+            )
+        )
         print(clock_status(ctx, run))
         for w in warns:
             print(f"warning: {w}")
@@ -2245,7 +2571,8 @@ def cmd_run(ctx, a):
             text = status_text(ctx, run, True)
         except Exception as e:  # noqa: BLE001 - a report must always exist
             text = f"PROJECT: {run.get('title')} (full report failed: {e!r})\n" + "\n".join(
-                f"- {k}: {t.get('status')} {t.get('title')}" for k, t in run.get("tasks", {}).items())
+                f"- {k}: {t.get('status')} {t.get('title')}" for k, t in run.get("tasks", {}).items()
+            )
         (ctx.run_dir(run["id"]) / "report.md").write_text(text + "\n")
         if ctx.active_id() == run["id"]:
             ctx.set_active(None)
@@ -2259,8 +2586,10 @@ def cmd_run(ctx, a):
             r = read_json(d, {})
             v = task_view(r)
             done = sum(1 for s in v.values() if s in ("done", "skipped"))
-            print(f"{'*' if r['id'] == active else ' '} {r['id']:<16} {r['status']:<10} "
-                  f"{done}/{len(v)} tasks  {r['title']}")
+            print(
+                f"{'*' if r['id'] == active else ' '} {r['id']:<16} {r['status']:<10} "
+                f"{done}/{len(v)} tasks  {r['title']}"
+            )
     elif a.action == "extend":
         run = ctx.load_run(a.run)
         planned = (run.get("clock") or {}).get("planned") or len(run["tasks"])
@@ -2286,11 +2615,14 @@ def cmd_task(ctx, a):
         clock_ = run.get("clock")
         if clock_ and not a.force:
             if not a.blocker:
-                raise OrchError("only blockers are added mid-run: pass --blocker \"why\" (a failed acceptance "
-                                "check, real bug or security hole). Otherwise: backlog add \"...\"")
+                raise OrchError(
+                    'only blockers are added mid-run: pass --blocker "why" (a failed acceptance '
+                    'check, real bug or security hole). Otherwise: backlog add "..."'
+                )
             if sum(bool(x.get("added")) for x in run["tasks"].values()) >= clock_["max_added"]:
-                raise OrchError(f"this run already added its {clock_['max_added']} extra tasks: "
-                                "use `backlog add` and tell the user")
+                raise OrchError(
+                    f"this run already added its {clock_['max_added']} extra tasks: use `backlog add` and tell the user"
+                )
         if a.id in run["tasks"]:
             raise OrchError(f"task {a.id} already exists")
         nt = norm_title(a.title)
@@ -2304,11 +2636,23 @@ def cmd_task(ctx, a):
             if d not in run["tasks"]:
                 raise OrchError(f"unknown dependency {d}")
         # without --verify, a follow-up is checked by the commands already approved for that agent
-        verify = a.verify or list(dict.fromkeys(
-            c for t in run["tasks"].values() if t["agent"] == a.agent for c in t.get("verify") or []))
-        run["tasks"][a.id] = new_task(a.title, a.agent, a.depends_on, a.owns, a.description,
-                                      a.acceptance, git_on(ctx, run), a.model, a.size, verify,
-                                      a.priority, a.minutes)
+        verify = a.verify or list(
+            dict.fromkeys(c for t in run["tasks"].values() if t["agent"] == a.agent for c in t.get("verify") or [])
+        )
+        run["tasks"][a.id] = new_task(
+            a.title,
+            a.agent,
+            a.depends_on,
+            a.owns,
+            a.description,
+            a.acceptance,
+            git_on(ctx, run),
+            a.model,
+            a.size,
+            verify,
+            a.priority,
+            a.minutes,
+        )
         run["tasks"][a.id].update(added=True, blocker=a.blocker)
         run["tasks"][a.id]["history"].append({"ts": now(), "event": "added"})
         run["order"].append(a.id)
@@ -2324,8 +2668,9 @@ def cmd_task(ctx, a):
         if t["status"] == "done":
             raise OrchError(f"{a.id} is already done (completed {t.get('finished')}); not re-running")
         if t["status"] == "in_progress" and not a.force:
-            raise OrchError(f"{a.id} is already in progress (started {t.get('started')}); "
-                            "use --force only if that attempt is dead")
+            raise OrchError(
+                f"{a.id} is already in progress (started {t.get('started')}); use --force only if that attempt is dead"
+            )
         pend = [d for d in t["depends_on"] if run["tasks"][d]["status"] != "done"]
         if not deps_met(run, t) and not a.force:
             raise OrchError(f"{a.id} waits on unfinished dependencies: {', '.join(pend)}")
@@ -2336,9 +2681,11 @@ def cmd_task(ctx, a):
             if cut:
                 ctx.save_run(run)
             if a.id in cut:
-                raise OrchError(f"{a.id} was cut: {t['cut']}. It is in the backlog; finish the rest. "
-                                "`run extend` (the user's call) restores it"
-                                + (f". Also cut: {', '.join(x for x in cut if x != a.id)}" if len(cut) > 1 else ""))
+                raise OrchError(
+                    f"{a.id} was cut: {t['cut']}. It is in the backlog; finish the rest. "
+                    "`run extend` (the user's call) restores it"
+                    + (f". Also cut: {', '.join(x for x in cut if x != a.id)}" if len(cut) > 1 else "")
+                )
             if t["status"] == "skipped":
                 raise OrchError(f"{a.id} is in the backlog, not startable")
         else:
@@ -2360,13 +2707,15 @@ def cmd_task(ctx, a):
             minutes = task_minutes(ctx, t)
             t["due_ts"] = time.time() + minutes * 60
             t["stop_ts"] = time.time() + minutes * 60 * time_cfg(ctx)["grace"]
-            msg += (f"\ndue by {clock_time(t['due_ts'])} (hard stop {clock_time(t['stop_ts'])}): "
-                    "put this in the delegation message")
+            msg += (
+                f"\ndue by {clock_time(t['due_ts'])} (hard stop {clock_time(t['stop_ts'])}): "
+                "put this in the delegation message"
+            )
         if cut:
             msg += f"\ncut to the backlog (did not fit): {', '.join(cut)}"
         name = run["names"].get(t["agent"])
         if name:
-            msg += f" — delegate with subagent_type \"{name}\""
+            msg += f' — delegate with subagent_type "{name}"'
         poke = poke_names(ctx, run["team"]["agents"], run).get(t["agent"])
         if poke:
             msg += f"\nagent label: {poke} (start the Agent call's `description` with it)"
@@ -2376,11 +2725,15 @@ def cmd_task(ctx, a):
             msg += f"\nmodel: {model} (pass it as the Agent call's `model`)"
         if git_on(ctx, run) and t["agent"] != "orchestrator":
             view = task_view(run)
-            if any(k != a.id and view[k] in ("ready", "in_progress") and x["agent"] != "orchestrator"
-                   for k, x in run["tasks"].items()):
-                msg += ("\nisolation: worktree (other tasks can run at the same time and would switch "
-                        "branches under this one: pass isolation \"worktree\" on the Agent call, then "
-                        "`task done --cwd <worktree>`)")
+            if any(
+                k != a.id and view[k] in ("ready", "in_progress") and x["agent"] != "orchestrator"
+                for k, x in run["tasks"].items()
+            ):
+                msg += (
+                    "\nisolation: worktree (other tasks can run at the same time and would switch "
+                    'branches under this one: pass isolation "worktree" on the Agent call, then '
+                    "`task done --cwd <worktree>`)"
+                )
             cfg = git_cfg(ctx, run)
             if not t.get("branch"):
                 t["branch"] = branch_name(cfg, run, a.id, t["title"])
@@ -2398,8 +2751,10 @@ def cmd_task(ctx, a):
             rep0, _ = parse_report(load_input(a.report))
             a.parsed = rep0
             if str(rep0.get("status", "")).lower() not in DONE_WORDS and not a.accept_unverified:
-                raise OrchError(f"{a.id}: the report says status {rep0.get('status')!r}, not done. "
-                                "Use `task fail`, then `task retry` with feedback")
+                raise OrchError(
+                    f"{a.id}: the report says status {rep0.get('status')!r}, not done. "
+                    "Use `task fail`, then `task retry` with feedback"
+                )
         elif not a.accept_unverified:
             if not a.no_report:
                 raise OrchError("task done needs --report FILE|- (the agent's ORCH_REPORT) or --no-report")
@@ -2429,12 +2784,17 @@ def cmd_task(ctx, a):
             t["report"] = rep
             if missing:
                 warns.append(f"report missing fields: {', '.join(missing)}")
-            globs = t.get("owns") or next((x.get("owns", []) for x in run["team"]["agents"]
-                                           if x["name"] == t["agent"]), [])
+            globs = t.get("owns") or next(
+                (x.get("owns", []) for x in run["team"]["agents"] if x["name"] == t["agent"]), []
+            )
             files = rep.get("files_changed") or []
             if isinstance(files, list) and t["agent"] != "orchestrator":
-                outside = [f for f in files if isinstance(f, str) and
-                           not owned_by(os.path.relpath(f, ctx.project) if os.path.isabs(f) else f, globs)]
+                outside = [
+                    f
+                    for f in files
+                    if isinstance(f, str)
+                    and not owned_by(os.path.relpath(f, ctx.project) if os.path.isabs(f) else f, globs)
+                ]
                 if outside:
                     w = f"files outside {t['agent']}'s ownership: {', '.join(outside)}"
                     t.setdefault("ownership_warnings", []).append(w)
@@ -2453,8 +2813,9 @@ def cmd_task(ctx, a):
         t["history"].append({"ts": now(), "event": "failed", "note": a.reason or ""})
         record_history(ctx, run, t["agent"], a.id, "failed")
         left = limit - t["attempts"]
-        msg = f"{a.id} failed ({left} attempt(s) left)" + \
-              ("; `task retry` with feedback" if left > 0 else "; retry limit reached — escalate to user")
+        msg = f"{a.id} failed ({left} attempt(s) left)" + (
+            "; `task retry` with feedback" if left > 0 else "; retry limit reached — escalate to user"
+        )
         if left <= 0:
             t["exhausted"] = True
             dropped = drop_dependents(run, a.id, f"failed: {a.reason or 'retry limit reached'}")
@@ -2481,9 +2842,15 @@ def cmd_status(ctx, a):
     run = ctx.load_run(a.run)
     if a.json:
         v = task_view(run)
-        res = {"run": run["id"], "title": run["title"], "status": run["status"],
-               "tasks": v, "agents": {run["names"].get(x["name"], x["name"]): agent_status(run, x["name"])
-                                      for x in run["team"]["agents"]}}
+        res = {
+            "run": run["id"],
+            "title": run["title"],
+            "status": run["status"],
+            "tasks": v,
+            "agents": {
+                run["names"].get(x["name"], x["name"]): agent_status(run, x["name"]) for x in run["team"]["agents"]
+            },
+        }
         if git_on(ctx, run):
             res["prs"] = {k: t["pr"] for k, t in run["tasks"].items() if t.get("pr")}
         return out(res, True)
@@ -2506,8 +2873,7 @@ def cmd_stats(ctx, a):
             s["done"] += t["status"] == "done"
             s["failed_attempts"] += sum(1 for h in t["history"] if h["event"] == "failed")
             s["retried"] += t["attempts"] > 1
-    flagged = [k for k, s in roles.items() if s["failed_attempts"] >= 2 and
-               s["failed_attempts"] >= s["tasks"] / 2]
+    flagged = [k for k, s in roles.items() if s["failed_attempts"] >= 2 and s["failed_attempts"] >= s["tasks"] / 2]
     lint = []
     reg = ctx.registry("project")
     for n, e in reg["agents"].items():
@@ -2547,20 +2913,20 @@ def cmd_lessons(ctx, a):
             raise OrchError("lesson text is empty")
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(p, "a") as f:
-            f.write(json.dumps({"ts": now(), "tags": a.tag, "project": str(ctx.project),
-                                "lesson": text}) + "\n")
+            f.write(json.dumps({"ts": now(), "tags": a.tag, "project": str(ctx.project), "lesson": text}) + "\n")
         print("lesson recorded")
     else:
         rows = [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
         if a.tag:
             rows = [r for r in rows if set(a.tag) & set(r.get("tags", []))]
-        for r in rows[-a.limit:]:
+        for r in rows[-a.limit :]:
             print(f"- [{', '.join(r.get('tags', [])) or 'general'}] {r['lesson']}")
         if not rows:
             print("(no lessons recorded yet)")
 
 
 # ---------------------------------------------------------------------- hooks
+
 
 def hook_output(event, **fields):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": event, **fields}}))
@@ -2581,7 +2947,7 @@ def cmd_hook(ctx_unused, a):
             f.write(json.dumps({"ts": now(), "event": a.event, "payload": payload}) + "\n")
     ctx = None
     try:
-        project =os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
+        project = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
         ctx = Ctx(find_project(project) if project and not os.environ.get("ORCH_PROJECT_DIR") else None)
         ctx.user_orch.mkdir(parents=True, exist_ok=True)
         (ctx.user_orch / "hook_seen").touch()  # lets `doctor` tell whether hooks run at all
@@ -2596,13 +2962,19 @@ def cmd_hook(ctx_unused, a):
                 pass
 
 
-MULTIPART = re.compile(r"\b(build|implement|develop|create|design|research|report|application|app|"
-                       r"system|platform|pipeline|migrat\w*|refactor|end-to-end|full[- ]stack|"
-                       r"service|api|saas|team|agents?)\b", re.I)
+MULTIPART = re.compile(
+    r"\b(build|implement|develop|create|design|research|report|application|app|"
+    r"system|platform|pipeline|migrat\w*|refactor|end-to-end|full[- ]stack|"
+    r"service|api|saas|team|agents?)\b",
+    re.I,
+)
 
 
-SMALL = re.compile(r"\b(typo|rename|one[- ]line|one file|single file|small (fix|change|tweak)|"
-                   r"quick (fix|change))\b", re.I)
+SMALL = re.compile(
+    r"\b(typo|rename|one[- ]line|one file|single file|small (fix|change|tweak)|"
+    r"quick (fix|change))\b",
+    re.I,
+)
 
 
 def hook_prompt(ctx, p):
@@ -2613,13 +2985,17 @@ def hook_prompt(ctx, p):
     if p.get("permission_mode") == "plan":
         if not ctx.cfg.get("plan_mode_trigger", True):
             return
-        return hook_output("UserPromptSubmit", additionalContext=(
-            f"[agent-orchestrator] Plan Mode is active. Use the `{skill_ref()}` skill workflow for this "
-            "request (load it with the Skill tool if it is not already loaded in this session). "
-            "Size the effort first: if the request is trivial, say so and plan it directly without a team; "
-            "otherwise design the smallest effective agent team and write the plan (with its "
-            f"```json orch-plan block) to the plan file. Orchestrator CLI: {orch}. "
-            "Do not create agent files until the plan is approved."))
+        return hook_output(
+            "UserPromptSubmit",
+            additionalContext=(
+                f"[agent-orchestrator] Plan Mode is active. Use the `{skill_ref()}` skill workflow for this "
+                "request (load it with the Skill tool if it is not already loaded in this session). "
+                "Size the effort first: if the request is trivial, say so and plan it directly without a team; "
+                "otherwise design the smallest effective agent team and write the plan (with its "
+                f"```json orch-plan block) to the plan file. Orchestrator CLI: {orch}. "
+                "Do not create agent files until the plan is approved."
+            ),
+        )
     # Outside Plan Mode: a soft nudge for prompts that look like multi-part work.
     # ponytail: keyword+length heuristic; the skill itself makes the real sizing decision.
     if not ctx.cfg.get("suggest_outside_plan_mode", True):
@@ -2629,12 +3005,16 @@ def hook_prompt(ctx, p):
         return  # a small change needs no team, run or limits
     if words < int(ctx.cfg.get("suggest_min_words", 10)) or not MULTIPART.search(prompt):
         return
-    hook_output("UserPromptSubmit", additionalContext=(
-        f"[agent-orchestrator] This request may be multi-part work. Before starting, load the "
-        f"`{skill_ref()}` skill with the Skill tool and follow its sizing step: it decides between "
-        "doing the work directly, one specialist, or a team. Do not skip loading it based on your own "
-        "estimate of effort; the user installed it to get specialist teams, validation and resumable "
-        "state for multi-component work. Small single-area tasks stay direct under the skill too."))
+    hook_output(
+        "UserPromptSubmit",
+        additionalContext=(
+            f"[agent-orchestrator] This request may be multi-part work. Before starting, load the "
+            f"`{skill_ref()}` skill with the Skill tool and follow its sizing step: it decides between "
+            "doing the work directly, one specialist, or a team. Do not skip loading it based on your own "
+            "estimate of effort; the user installed it to get specialist teams, validation and resumable "
+            "state for multi-component work. Small single-area tasks stay direct under the skill too."
+        ),
+    )
 
 
 def hook_session(ctx, p):
@@ -2650,17 +3030,24 @@ def hook_session(ctx, p):
         return
     orch = f'python3 "{Path(__file__).resolve()}"'
     stale = [k for k, s in v.items() if s == "in_progress"]
-    hook_output("SessionStart", additionalContext=(
-        f"[agent-orchestrator] Unfinished orchestration run `{rid}` ({run['title']}): "
-        f"{done}/{len(v)} tasks done" + (f"; interrupted while in progress: {', '.join(stale)}" if stale else "")
-        + f". If the user wants to continue it, run `{orch} status` and resume with the "
-        f"`{skill_ref()}` skill (resume section): do not repeat done tasks."))
+    hook_output(
+        "SessionStart",
+        additionalContext=(
+            f"[agent-orchestrator] Unfinished orchestration run `{rid}` ({run['title']}): "
+            f"{done}/{len(v)} tasks done"
+            + (f"; interrupted while in progress: {', '.join(stale)}" if stale else "")
+            + f". If the user wants to continue it, run `{orch} status` and resume with the "
+            f"`{skill_ref()}` skill (resume section): do not repeat done tasks."
+        ),
+    )
 
 
 # Commands that lift a safeguard: only the user may approve them.
-OVERRIDES = re.compile(r"orch\.py\b[^\n;|&]*?(--accept-unverified|\btask\s+add\b[^\n;|&]*--verify"
-                       r"|\btask\s+(?:start|add)\b[^\n;|&]*--force|\brun\s+extend\b"
-                       r"|\brun\s+init\b[^\n;|&]*--hours[ =]0(?![.\d]))")
+OVERRIDES = re.compile(
+    r"orch\.py\b[^\n;|&]*?(--accept-unverified|\btask\s+add\b[^\n;|&]*--verify"
+    r"|\btask\s+(?:start|add)\b[^\n;|&]*--force|\brun\s+extend\b"
+    r"|\brun\s+init\b[^\n;|&]*--hours[ =]0(?![.\d]))"
+)
 
 
 def time_up(ctx, p):
@@ -2674,8 +3061,10 @@ def time_up(ctx, p):
     mine = {k: t for k, t in run["tasks"].items() if t["agent"] == base and t["status"] == "in_progress"}
     if not mine or not all(t.get("stop_ts") and time.time() > t["stop_ts"] for t in mine.values()):
         return None
-    return (f"agent-orchestrator: time is up for {', '.join(mine)}. Stop now and end with your ORCH_REPORT "
-            "(status partial), listing what is done and what is left.")
+    return (
+        f"agent-orchestrator: time is up for {', '.join(mine)}. Stop now and end with your ORCH_REPORT "
+        "(status partial), listing what is done and what is left."
+    )
 
 
 def record_activity(ctx, p):
@@ -2709,11 +3098,18 @@ def hook_pretool(ctx, p):
     if tool == "Bash":
         if OVERRIDES.search((p.get("tool_input") or {}).get("command") or ""):
             sub_ = bool(p.get("agent_type"))
-            return hook_output("PreToolUse", permissionDecision="deny" if sub_ else "ask",
-                               permissionDecisionReason=(
-                                   "agent-orchestrator: this skips a check or runs a new unapproved command. "
-                                   + ("Subagents may not do that; report it under `issues`." if sub_
-                                      else "Approve only if you mean it.")))
+            return hook_output(
+                "PreToolUse",
+                permissionDecision="deny" if sub_ else "ask",
+                permissionDecisionReason=(
+                    "agent-orchestrator: this skips a check or runs a new unapproved command. "
+                    + (
+                        "Subagents may not do that; report it under `issues`."
+                        if sub_
+                        else "Approve only if you mean it."
+                    )
+                ),
+            )
         return bash_guard(ctx, p)
     if tool not in WRITE_TOOLS:
         return
@@ -2726,9 +3122,14 @@ def hook_pretool(ctx, p):
     # 1. core protection: the orchestrator's own skill/plugin files
     core = SKILL_DIR.parent.parent if IN_PLUGIN else SKILL_DIR
     if ctx.cfg.get("protect_core", True) and (path == core or core in path.parents):
-        return hook_output("PreToolUse", permissionDecision="ask", permissionDecisionReason=(
-            "agent-orchestrator: this edits the orchestration system itself. Core changes need "
-            "explicit user approval."))
+        return hook_output(
+            "PreToolUse",
+            permissionDecision="ask",
+            permissionDecisionReason=(
+                "agent-orchestrator: this edits the orchestration system itself. Core changes need "
+                "explicit user approval."
+            ),
+        )
     # 2. file ownership for orchestrator-managed subagents
     agent = p.get("agent_type")
     if not agent or not ctx.cfg.get("enforce_ownership", True):
@@ -2752,14 +3153,18 @@ def hook_pretool(ctx, p):
     elif denied_by(rel, spec.get("must_not_modify", [])):
         reason = f"`{rel}` is in {base}'s must_not_modify list"
     elif not owned_by(rel, spec.get("owns", [])):
-        reason = (f"`{rel}` is outside {base}'s ownership "
-                  f"({', '.join(spec.get('owns', [])) or 'read-only'})")
+        reason = f"`{rel}` is outside {base}'s ownership ({', '.join(spec.get('owns', [])) or 'read-only'})"
     else:
         return
     ctx.log(rid, "ownership_denied", agent=agent, path=str(rel or path))
-    hook_output("PreToolUse", permissionDecision="deny", permissionDecisionReason=(
-        f"agent-orchestrator: {reason}. Do not work around this; list the needed change under "
-        "`issues` in your ORCH_REPORT so the orchestrator can route it to the owner."))
+    hook_output(
+        "PreToolUse",
+        permissionDecision="deny",
+        permissionDecisionReason=(
+            f"agent-orchestrator: {reason}. Do not work around this; list the needed change under "
+            "`issues` in your ORCH_REPORT so the orchestrator can route it to the owner."
+        ),
+    )
 
 
 def fallback_identity(ctx, rid, run, p):
@@ -2795,15 +3200,22 @@ def hook_stopfailure(ctx, p):
     rid = ctx.active_id()
     run = read_json(ctx.run_dir(rid) / "run.json") if rid else None
     if run:
-        ctx.log(rid, "StopFailure", error=p.get("error"),
-                in_progress=[k for k, t in run["tasks"].items() if t["status"] == "in_progress"])
+        ctx.log(
+            rid,
+            "StopFailure",
+            error=p.get("error"),
+            in_progress=[k for k, t in run["tasks"].items() if t["status"] == "in_progress"],
+        )
 
 
 def hook_statusline(ctx, p):
     """Status line command: keep the last usage-limit reading for the planner, print a short line."""
     rl = p.get("rate_limits") or {}
-    data = {k: rl[k] for k in ("five_hour", "seven_day")
-            if isinstance(rl.get(k), dict) and rl[k].get("used_percentage") is not None}
+    data = {
+        k: rl[k]
+        for k in ("five_hour", "seven_day")
+        if isinstance(rl.get(k), dict) and rl[k].get("used_percentage") is not None
+    }
     if data:
         write_json(ctx.user_orch / "limits.json", {"ts": time.time(), **data})
     parts = [(p.get("model") or {}).get("display_name")]
@@ -2819,71 +3231,126 @@ def hook_subagent(ctx, p):
     if not rid or not ctx.run_dir(rid).exists():
         return
     note_transcript(ctx, rid, p.get("transcript_path"))
-    ctx.log(rid, p.get("hook_event_name", "Subagent"), agent_id=p.get("agent_id"),
-            agent_type=p.get("agent_type"), session=p.get("session_id"))
+    ctx.log(
+        rid,
+        p.get("hook_event_name", "Subagent"),
+        agent_id=p.get("agent_id"),
+        agent_type=p.get("agent_type"),
+        session=p.get("session_id"),
+    )
     write_dashboard(ctx, rid)
 
 
 # ============================================================ v2: git / PR / deploy
-# Contract: reference/v2-design.md.  All GitHub access goes through run_gh / run_git
+# Contract: docs/design/v2-design.md in the source repo.  All GitHub access goes through run_gh / run_git
 # (the single mock seam); nothing here touches the network in tests.
 
-OFF_MSG = ('git integration is off: add "git": {"enabled": true} to the plan or '
-           '.claude/orchestrator/config.json')
+OFF_MSG = 'git integration is off: add "git": {"enabled": true} to the plan or .claude/orchestrator/config.json'
 TEMPLATES = SKILL_DIR / "templates" / "github"
 CHECK_FAIL = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "ERROR", "STARTUP_FAILURE"}
 _b = lambda v: isinstance(v, bool)  # noqa: E731
 _s = lambda v: isinstance(v, str) and bool(v)  # noqa: E731
-_i = lambda lo: (lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= lo)  # noqa: E731
-_l = lambda allowed=None: (lambda v: isinstance(v, list) and all(  # noqa: E731
-    isinstance(x, str) and (allowed is None or x in allowed) for x in v))
+_i = lambda lo: lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= lo  # noqa: E731
+_l = lambda allowed=None: (
+    lambda v: (
+        isinstance(v, list)
+        and all(  # noqa: E731
+            isinstance(x, str) and (allowed is None or x in allowed) for x in v
+        )
+    )
+)
 GIT_SCHEMA = {
-    "enabled": _b, "remote": _s, "default_branch": _s, "branch_prefix": _s,
-    "max_review_rounds": _i(1), "merge_method": lambda v: v in ("squash", "merge", "rebase"),
-    "auto_merge": _b, "delete_branch": _b, "required_checks": _l(), "required_approvals": _i(0),
-    "codeql": _b, "dependabot": _b, "secret_scanning": _b, "sonar": _b,
+    "enabled": _b,
+    "remote": _s,
+    "default_branch": _s,
+    "branch_prefix": _s,
+    "max_review_rounds": _i(1),
+    "merge_method": lambda v: v in ("squash", "merge", "rebase"),
+    "auto_merge": _b,
+    "delete_branch": _b,
+    "required_checks": _l(),
+    "required_approvals": _i(0),
+    "codeql": _b,
+    "dependabot": _b,
+    "secret_scanning": _b,
+    "sonar": _b,
     "health_fail_on": _l({"critical", "high", "medium", "low"}),
     "deploy_requires_approval": lambda v: v is True,
-    "agent_identity": _b, "agent_name_format": _s, "agent_owner": lambda v: isinstance(v, str),
+    "agent_identity": _b,
+    "agent_name_format": _s,
+    "agent_owner": lambda v: isinstance(v, str),
     "agent_email_mode": lambda v: v in ("plus", "same"),
     "agent_emails": lambda v: isinstance(v, dict) and all(_s(k) and _s(e) and "@" in e for k, e in v.items()),
-    "agent_pokemon": lambda v: isinstance(v, dict) and all(
-        _s(k) and _s(n) and not re.search(r"[\r\n]|\$\{\{", n) for k, n in v.items()),
+    "agent_pokemon": lambda v: (
+        isinstance(v, dict) and all(_s(k) and _s(n) and not re.search(r"[\r\n]|\$\{\{", n) for k, n in v.items())
+    ),
 }
 TARGET_TEMPLATE = {
-    "pages": "deploy-pages.yml", "vercel": "deploy-vercel.yml", "netlify": "deploy-netlify.yml",
-    "fly": "deploy-container.yml", "render": "deploy-container.yml",
-    "railway": "deploy-container.yml", "aws": "deploy-aws-oidc.yml",
-    "gcp": "deploy-gcp-oidc.yml", "azure": "deploy-azure-oidc.yml", "other": None,
+    "pages": "deploy-pages.yml",
+    "vercel": "deploy-vercel.yml",
+    "netlify": "deploy-netlify.yml",
+    "fly": "deploy-container.yml",
+    "render": "deploy-container.yml",
+    "railway": "deploy-container.yml",
+    "aws": "deploy-aws-oidc.yml",
+    "gcp": "deploy-gcp-oidc.yml",
+    "azure": "deploy-azure-oidc.yml",
+    "other": None,
 }
-TARGET_REQUIRED = {"pages": ["build_cmd", "output_dir"], "netlify": ["build_cmd", "output_dir"],
-                   "fly": ["app_name"], "railway": ["app_name"],
-                   "aws": ["deploy_cmd"], "gcp": ["deploy_cmd"], "azure": ["deploy_cmd"]}
+TARGET_REQUIRED = {
+    "pages": ["build_cmd", "output_dir"],
+    "netlify": ["build_cmd", "output_dir"],
+    "fly": ["app_name"],
+    "railway": ["app_name"],
+    "aws": ["deploy_cmd"],
+    "gcp": ["deploy_cmd"],
+    "azure": ["deploy_cmd"],
+}
 # (name, kind, where to obtain)
 CATALOG = {
     "pages": [],
-    "vercel": [("VERCEL_TOKEN", "secret", "vercel.com > Account Settings > Tokens > Create"),
-               ("VERCEL_ORG_ID", "variable", ".vercel/project.json after `vercel link`"),
-               ("VERCEL_PROJECT_ID", "variable", ".vercel/project.json after `vercel link`")],
-    "netlify": [("NETLIFY_AUTH_TOKEN", "secret",
-                 "User settings > Applications > Personal access tokens"),
-                ("NETLIFY_SITE_ID", "variable", "Site configuration > Site details")],
+    "vercel": [
+        ("VERCEL_TOKEN", "secret", "vercel.com > Account Settings > Tokens > Create"),
+        ("VERCEL_ORG_ID", "variable", ".vercel/project.json after `vercel link`"),
+        ("VERCEL_PROJECT_ID", "variable", ".vercel/project.json after `vercel link`"),
+    ],
+    "netlify": [
+        ("NETLIFY_AUTH_TOKEN", "secret", "User settings > Applications > Personal access tokens"),
+        ("NETLIFY_SITE_ID", "variable", "Site configuration > Site details"),
+    ],
     "fly": [("FLY_API_TOKEN", "secret", "fly tokens create deploy -a <app> (app-scoped)")],
     "render": [("RENDER_DEPLOY_HOOK_URL", "secret", "Service > Settings > Deploy Hook")],
     "railway": [("RAILWAY_TOKEN", "secret", "Project Settings > Tokens (a project token)")],
-    "aws": [("AWS_ROLE_ARN", "variable", "IAM role trusted for GitHub OIDC"),
-            ("AWS_REGION", "variable", "AWS region to deploy to"),
-            ("AWS OIDC trust", "trust", "IAM OIDC provider token.actions.githubusercontent.com, "
-             "audience sts.amazonaws.com; role trust sub = repo:<owner>/<repo>:environment:<env>")],
-    "gcp": [("GCP_WORKLOAD_IDENTITY_PROVIDER", "variable", "Workload Identity pool provider resource name"),
-            ("GCP_SERVICE_ACCOUNT", "variable", "Service account email"),
-            ("GCP workload identity trust", "trust", "Pool provider condition "
-             "assertion.repository=='<owner>/<repo>' and roles/iam.workloadIdentityUser on the service account")],
-    "azure": [("AZURE_CLIENT_ID", "variable", "App registration > Overview"),
-              ("AZURE_TENANT_ID", "variable", "Entra ID > Overview"),
-              ("AZURE_SUBSCRIPTION_ID", "variable", "Subscriptions"),
-              ("Azure federated credential", "trust", "Federated credential on the app registration, "
-               "subject repo:<owner>/<repo>:environment:<env>")],
+    "aws": [
+        ("AWS_ROLE_ARN", "variable", "IAM role trusted for GitHub OIDC"),
+        ("AWS_REGION", "variable", "AWS region to deploy to"),
+        (
+            "AWS OIDC trust",
+            "trust",
+            "IAM OIDC provider token.actions.githubusercontent.com, "
+            "audience sts.amazonaws.com; role trust sub = repo:<owner>/<repo>:environment:<env>",
+        ),
+    ],
+    "gcp": [
+        ("GCP_WORKLOAD_IDENTITY_PROVIDER", "variable", "Workload Identity pool provider resource name"),
+        ("GCP_SERVICE_ACCOUNT", "variable", "Service account email"),
+        (
+            "GCP workload identity trust",
+            "trust",
+            "Pool provider condition "
+            "assertion.repository=='<owner>/<repo>' and roles/iam.workloadIdentityUser on the service account",
+        ),
+    ],
+    "azure": [
+        ("AZURE_CLIENT_ID", "variable", "App registration > Overview"),
+        ("AZURE_TENANT_ID", "variable", "Entra ID > Overview"),
+        ("AZURE_SUBSCRIPTION_ID", "variable", "Subscriptions"),
+        (
+            "Azure federated credential",
+            "trust",
+            "Federated credential on the app registration, subject repo:<owner>/<repo>:environment:<env>",
+        ),
+    ],
     "other": [],
 }
 
@@ -2896,8 +3363,12 @@ GH_TRANSIENT = re.compile(r"HTTP 5\d\d|timed? ?out|connection|reset by peer|unex
 def gh_read_only(args):
     if args[:1] == ["api"]:
         return not {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args)
-    return args[:1] == ["--version"] or args[:2] in (["pr", "view"], ["pr", "list"], ["repo", "view"],
-                                                    ["auth", "status"])
+    return args[:1] == ["--version"] or args[:2] in (
+        ["pr", "view"],
+        ["pr", "list"],
+        ["repo", "view"],
+        ["auth", "status"],
+    )
 
 
 def run_gh(args, input=None):  # noqa: A002
@@ -2907,8 +3378,7 @@ def run_gh(args, input=None):  # noqa: A002
     tries = 3 if gh_read_only(args) else 1
     for attempt in range(1, tries + 1):
         try:
-            r = subprocess.run(["gh", *args], input=input, capture_output=True, text=True,
-                               timeout=60, env=env)
+            r = subprocess.run(["gh", *args], input=input, capture_output=True, text=True, timeout=60, env=env)
         except FileNotFoundError:
             raise OrchError("gh not installed")
         except subprocess.TimeoutExpired:
@@ -2956,28 +3426,87 @@ def git_on(ctx, run=None):
 
 # Agent display names: a Pokemon plus the agent. {name: national dex id}. Names only; artwork is not shipped.
 POKEMON = {
-    "Alakazam": 65, "Machamp": 68, "Eevee": 133, "Snorlax": 143, "Magnemite": 81, "Psyduck": 54,
-    "Arcanine": 59, "Chansey": 113, "Abra": 63, "Persian": 53, "Jigglypuff": 39, "Gengar": 94,
-    "Pikachu": 25, "Onix": 95, "Charizard": 6, "Dragonite": 149, "Blastoise": 9, "Mewtwo": 150,
-    "Mew": 151, "Porygon": 137, "Ditto": 132, "Lapras": 131, "Metagross": 376, "Pidgeot": 18,
-    "Smeargle": 235, "Ariados": 168, "Chikorita": 152, "Noctowl": 164,
+    "Alakazam": 65,
+    "Machamp": 68,
+    "Eevee": 133,
+    "Snorlax": 143,
+    "Magnemite": 81,
+    "Psyduck": 54,
+    "Arcanine": 59,
+    "Chansey": 113,
+    "Abra": 63,
+    "Persian": 53,
+    "Jigglypuff": 39,
+    "Gengar": 94,
+    "Pikachu": 25,
+    "Onix": 95,
+    "Charizard": 6,
+    "Dragonite": 149,
+    "Blastoise": 9,
+    "Mewtwo": 150,
+    "Mew": 151,
+    "Porygon": 137,
+    "Ditto": 132,
+    "Lapras": 131,
+    "Metagross": 376,
+    "Pidgeot": 18,
+    "Smeargle": 235,
+    "Ariados": 168,
+    "Chikorita": 152,
+    "Noctowl": 164,
     # fallback pool
-    "Bulbasaur": 1, "Squirtle": 7, "Charmander": 4, "Jolteon": 135, "Vaporeon": 134, "Flareon": 136,
-    "Gyarados": 130, "Growlithe": 58, "Vulpix": 37, "Meowth": 52, "Machop": 66, "Geodude": 74,
-    "Gastly": 92, "Cubone": 104, "Togepi": 175, "Lucario": 448, "Gardevoir": 282, "Umbreon": 197,
-    "Espeon": 196, "Zubat": 41,
+    "Bulbasaur": 1,
+    "Squirtle": 7,
+    "Charmander": 4,
+    "Jolteon": 135,
+    "Vaporeon": 134,
+    "Flareon": 136,
+    "Gyarados": 130,
+    "Growlithe": 58,
+    "Vulpix": 37,
+    "Meowth": 52,
+    "Machop": 66,
+    "Geodude": 74,
+    "Gastly": 92,
+    "Cubone": 104,
+    "Togepi": 175,
+    "Lucario": 448,
+    "Gardevoir": 282,
+    "Umbreon": 197,
+    "Espeon": 196,
+    "Zubat": 41,
 }
 ROLE_POKEMON = {
-    "architect": "Alakazam", "backend": "Machamp", "frontend": "Eevee", "database": "Snorlax",
-    "devops": "Magnemite", "qa": "Psyduck", "security": "Arcanine", "docs": "Chansey",
-    "researcher": "Abra", "fact-checker": "Persian", "writer": "Jigglypuff", "analyst": "Gengar",
-    "reviewer": "Pikachu", "security-gate": "Onix", "release-engineer": "Charizard",
-    "repo-architect": "Dragonite", "main-guardian": "Blastoise", "orchestrator": "Mewtwo",
-    "generalist": "Mew", "ml-engineer": "Porygon", "data-engineer": "Ditto", "evaluator": "Lapras",
-    "automation-engineer": "Metagross", "mobile-engineer": "Pidgeot", "presentation-designer": "Smeargle",
-    "web-page-builder": "Ariados", "document-writer": "Chikorita", "editor": "Noctowl",
+    "architect": "Alakazam",
+    "backend": "Machamp",
+    "frontend": "Eevee",
+    "database": "Snorlax",
+    "devops": "Magnemite",
+    "qa": "Psyduck",
+    "security": "Arcanine",
+    "docs": "Chansey",
+    "researcher": "Abra",
+    "fact-checker": "Persian",
+    "writer": "Jigglypuff",
+    "analyst": "Gengar",
+    "reviewer": "Pikachu",
+    "security-gate": "Onix",
+    "release-engineer": "Charizard",
+    "repo-architect": "Dragonite",
+    "main-guardian": "Blastoise",
+    "orchestrator": "Mewtwo",
+    "generalist": "Mew",
+    "ml-engineer": "Porygon",
+    "data-engineer": "Ditto",
+    "evaluator": "Lapras",
+    "automation-engineer": "Metagross",
+    "mobile-engineer": "Pidgeot",
+    "presentation-designer": "Smeargle",
+    "web-page-builder": "Ariados",
+    "document-writer": "Chikorita",
+    "editor": "Noctowl",
 }
-POKEMON_POOL = list(POKEMON)[len(ROLE_POKEMON):]
+POKEMON_POOL = list(POKEMON)[len(ROLE_POKEMON) :]
 
 
 def team_pokemon(cfg, agents):
@@ -2998,7 +3527,8 @@ def team_pokemon(cfg, agents):
             i = zlib.crc32(x["name"].encode()) % len(POKEMON_POOL)
             order = [POKEMON_POOL[(i + k) % len(POKEMON_POOL)] for k in range(len(POKEMON_POOL))]
             n = next((c for c in order if c not in used), None) or next(
-                (c for c in POKEMON if c not in used), x["name"])  # ponytail: >48 agents reuse the agent name
+                (c for c in POKEMON if c not in used), x["name"]
+            )  # ponytail: >48 agents reuse the agent name
         used.add(n)
         out_[x["name"]] = (n, POKEMON.get(n))
     return out_
@@ -3030,8 +3560,12 @@ def agent_ident(ctx, cfg, run, base):
     gc = lambda k: (run_git(["config", k], str(ctx.project)).stdout or "").strip()  # noqa: E731
     owner = cfg.get("agent_owner") or gc("user.name") or "orch"
     poke, dex = team_pokemon(cfg, run["team"]["agents"])[base]
-    name = (cfg.get("agent_name_format") or "{pokemon} {agent} agent").replace("{owner}", owner) \
-        .replace("{pokemon}", poke).replace("{agent}", base)
+    name = (
+        (cfg.get("agent_name_format") or "{pokemon} {agent} agent")
+        .replace("{owner}", owner)
+        .replace("{pokemon}", poke)
+        .replace("{agent}", base)
+    )
     user, warn = gc("user.email"), None
     part = re.sub("[^a-z0-9._-]", "-", base.lower())
     if (cfg.get("agent_emails") or {}).get(base):
@@ -3043,9 +3577,17 @@ def agent_ident(ctx, cfg, run, base):
     else:
         local, _, dom = user.rpartition("@")
         email = f"{local}+{part}@{dom}"
-    return {"agent": base, "pokemon": poke, "dex": dex, "name": name, "email": email, "trailer": f"Co-authored-by: {name} <{email}>",
-            "commit_flags": ["-c", f"user.name={name}", "-c", f"user.email={email}"],
-            "env": {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email}, "_warn": warn}
+    return {
+        "agent": base,
+        "pokemon": poke,
+        "dex": dex,
+        "name": name,
+        "email": email,
+        "trailer": f"Co-authored-by: {name} <{email}>",
+        "commit_flags": ["-c", f"user.name={name}", "-c", f"user.email={email}"],
+        "env": {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email},
+        "_warn": warn,
+    }
 
 
 def branch_emails(ctx, cfg, a, run, br):
@@ -3112,27 +3654,32 @@ def v2_prep(ctx, a, need_run=False):
 def remote_repo(cfg, cwd):
     remote = cfg.get("remote", "origin")
     r = run_git(["remote", "get-url", remote], cwd)
-    m = re.search(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", r.stdout.strip()) \
-        if r.returncode == 0 else None
+    m = re.search(r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", r.stdout.strip()) if r.returncode == 0 else None
     if not m:
         raise OrchError(f"remote {remote} is not a GitHub repo")
     return f"{m.group(1)}/{m.group(2)}"
 
 
 def effective_base(a, run, cfg):
-    return (getattr(a, "base", None) or ((run or {}).get("git") or {}).get("base_branch")
-            or cfg.get("default_branch") or "main")
+    return (
+        getattr(a, "base", None)
+        or ((run or {}).get("git") or {}).get("base_branch")
+        or cfg.get("default_branch")
+        or "main"
+    )
 
 
 def req_checks(cfg, run):
     det = ((run or {}).get("git") or {}).get("detect") or {}
-    ghas_missing = det.get("visibility") == "private" and \
-        (det.get("security") or {}).get("advanced_security") != "enabled"
+    ghas_missing = (
+        det.get("visibility") == "private" and (det.get("security") or {}).get("advanced_security") != "enabled"
+    )
     drop = not cfg.get("codeql", True) or ghas_missing
     return [c for c in cfg.get("required_checks") or [] if not (drop and c == "codeql")]
 
 
 # -------------------------------------------------------------------- rendering
+
 
 def render(text, values, fallback=None, multiline=()):
     """Fill __ORCH_NAME__ tokens. Returns (text, missing). Values must be single-line
@@ -3160,9 +3707,13 @@ def render(text, values, fallback=None, multiline=()):
             elif v != "":
                 out_ += [m.group(1) + x for x in v.split("\n")]
             continue
-        out_.append(re.sub(r"__ORCH_([A-Z0-9_]+)__",
-                           lambda mm: (lambda v: mm.group(0) if v is None else v)(
-                               val(mm.group(1), mm.group(1) in multiline)), line))
+        out_.append(
+            re.sub(
+                r"__ORCH_([A-Z0-9_]+)__",
+                lambda mm: (lambda v: mm.group(0) if v is None else v)(val(mm.group(1), mm.group(1) in multiline)),
+                line,
+            )
+        )
     return "\n".join(out_), missing
 
 
@@ -3175,8 +3726,7 @@ def read_template(rel):
 
 def file_entry(ctx, path, template, text, write):
     exists = (ctx.project / path).exists()
-    ent = {"path": path, "template": template, "action": "skip-exists" if exists else "create",
-           "written": False}
+    ent = {"path": path, "template": template, "action": "skip-exists" if exists else "create", "written": False}
     if write and not exists:
         dest = ctx.project / path
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -3186,23 +3736,40 @@ def file_entry(ctx, path, template, text, write):
 
 
 def dependabot_updates(root):
-    eco = [("package.json", "npm"), ("requirements*.txt", "pip"), ("pyproject.toml", "pip"),
-           ("go.mod", "gomod"), ("Cargo.toml", "cargo"), ("pom.xml", "maven"),
-           ("Gemfile", "bundler"), ("Dockerfile", "docker")]
+    eco = [
+        ("package.json", "npm"),
+        ("requirements*.txt", "pip"),
+        ("pyproject.toml", "pip"),
+        ("go.mod", "gomod"),
+        ("Cargo.toml", "cargo"),
+        ("pom.xml", "maven"),
+        ("Gemfile", "bundler"),
+        ("Dockerfile", "docker"),
+    ]
     seen = []
     for pat, name in eco:
         if name not in seen and any(Path(root).glob(pat)):
             seen.append(name)
-    return "\n".join(f'- package-ecosystem: "{n}"\n  directory: "/"\n  schedule:\n    interval: "weekly"'
-                     for n in seen)
+    return "\n".join(f'- package-ecosystem: "{n}"\n  directory: "/"\n  schedule:\n    interval: "weekly"' for n in seen)
 
 
-LANG_MAP = {"JavaScript": "javascript-typescript", "TypeScript": "javascript-typescript",
-            "Python": "python", "Go": "go", "Java": "java-kotlin", "Kotlin": "java-kotlin",
-            "C#": "csharp", "Ruby": "ruby", "C": "c-cpp", "C++": "c-cpp", "Swift": "swift"}
+LANG_MAP = {
+    "JavaScript": "javascript-typescript",
+    "TypeScript": "javascript-typescript",
+    "Python": "python",
+    "Go": "go",
+    "Java": "java-kotlin",
+    "Kotlin": "java-kotlin",
+    "C#": "csharp",
+    "Ruby": "ruby",
+    "C": "c-cpp",
+    "C++": "c-cpp",
+    "Swift": "swift",
+}
 
 
 # ----------------------------------------------------------------------- detect
+
 
 def gh_try(args, warns, label, quiet404=False):
     try:
@@ -3257,29 +3824,39 @@ def do_detect(ctx, cfg, run):
     prot = False
     usable = d["git_repo"] and repo and gh["installed"] and gh["authenticated"] and not old
     if usable:
-        view = gh_try(["repo", "view", repo, "--json",  # repo view takes OWNER/REPO positionally, no -R
-                       "nameWithOwner,defaultBranchRef,visibility,isEmpty,viewerPermission,"
-                       "deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed"],
-                      warns, "gh repo view")
+        view = gh_try(
+            [
+                "repo",
+                "view",
+                repo,
+                "--json",  # repo view takes OWNER/REPO positionally, no -R
+                "nameWithOwner,defaultBranchRef,visibility,isEmpty,viewerPermission,"
+                "deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed",
+            ],
+            warns,
+            "gh repo view",
+        )
         api = gh_try(["api", f"repos/{repo}"], warns, "gh api repo")
         rulesets = gh_try(["api", f"repos/{repo}/rulesets"], warns, "rulesets")
     remote_default = ((view or {}).get("defaultBranchRef") or {}).get("name") or None  # "" on an empty repo
     default = remote_default or cfg.get("default_branch", "main")
     if usable:
-        p_ = gh_try(["api", f"repos/{repo}/branches/{default}/protection"], warns,
-                    "branch protection", quiet404=True)
+        p_ = gh_try(["api", f"repos/{repo}/branches/{default}/protection"], warns, "branch protection", quiet404=True)
         prot = p_ is not None
-        prs = gh_try(["pr", "list", "-R", repo, "--state", "open", "--json", "number", "--limit", "100"],
-                     warns, "gh pr list")
+        prs = gh_try(
+            ["pr", "list", "-R", repo, "--state", "open", "--json", "number", "--limit", "100"], warns, "gh pr list"
+        )
     commits = tracked = branches = None
     if d["git_repo"]:
         c = run_git(["rev-list", "--count", "HEAD"], cwd)
         commits = int(c.stdout.strip()) if c.returncode == 0 and c.stdout.strip().isdigit() else 0
         tracked = len([x for x in run_git(["ls-files"], cwd).stdout.splitlines() if x.strip()])
-        branches = len([x for x in run_git(["branch", "-r"], cwd).stdout.splitlines()
-                        if x.strip() and "->" not in x])
-    wf = sorted(p.relative_to(root).as_posix() for p in (root / ".github" / "workflows").glob("*.y*ml")) \
-        if (root / ".github" / "workflows").is_dir() else []
+        branches = len([x for x in run_git(["branch", "-r"], cwd).stdout.splitlines() if x.strip() and "->" not in x])
+    wf = (
+        sorted(p.relative_to(root).as_posix() for p in (root / ".github" / "workflows").glob("*.y*ml"))
+        if (root / ".github" / "workflows").is_dir()
+        else []
+    )
     first = lambda cands: next((c for c in cands if (root / c).exists()), None)  # noqa: E731
     dep = sorted((root / ".github").glob("dependabot.y*ml")) if (root / ".github").is_dir() else []
     if not d["git_repo"]:
@@ -3291,26 +3868,47 @@ def do_detect(ctx, cfg, run):
     sa = (api or {}).get("security_and_analysis") or {}
     st = lambda k: (sa.get(k) or {}).get("status")  # noqa: E731
     v = view or {}
-    d.update({
-        "repo": repo, "visibility": (v.get("visibility") or "").lower() or None,
-        "permission": v.get("viewerPermission"),
-        "default_branch": remote_default, "base_branch": default, "empty": v.get("isEmpty"),
-        "mode": mode,
-        "signals": {"commits": commits, "tracked_files": tracked, "branches": branches,
-                    "open_prs": len(prs) if isinstance(prs, list) else None, "workflows": wf,
-                    "codeowners": first([".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]),
-                    "pr_template": first([".github/pull_request_template.md"]),
-                    "dependabot": dep[0].relative_to(root).as_posix() if dep else None},
-        "protection": {"rulesets": [{k: r.get(k) for k in ("id", "name", "target", "enforcement")}
-                                    for r in rulesets] if isinstance(rulesets, list) else None,
-                       "branch_protection": prot},
-        "merge_settings": {"squash": v.get("squashMergeAllowed"), "merge": v.get("mergeCommitAllowed"),
-                           "rebase": v.get("rebaseMergeAllowed"),
-                           "delete_branch_on_merge": v.get("deleteBranchOnMerge")},
-        "security": {"advanced_security": st("advanced_security"), "secret_scanning": st("secret_scanning"),
-                     "push_protection": st("secret_scanning_push_protection"), "dependabot_alerts": None},
-        "enabled": bool(cfg.get("enabled")), "warnings": warns,
-    })
+    d.update(
+        {
+            "repo": repo,
+            "visibility": (v.get("visibility") or "").lower() or None,
+            "permission": v.get("viewerPermission"),
+            "default_branch": remote_default,
+            "base_branch": default,
+            "empty": v.get("isEmpty"),
+            "mode": mode,
+            "signals": {
+                "commits": commits,
+                "tracked_files": tracked,
+                "branches": branches,
+                "open_prs": len(prs) if isinstance(prs, list) else None,
+                "workflows": wf,
+                "codeowners": first([".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]),
+                "pr_template": first([".github/pull_request_template.md"]),
+                "dependabot": dep[0].relative_to(root).as_posix() if dep else None,
+            },
+            "protection": {
+                "rulesets": [{k: r.get(k) for k in ("id", "name", "target", "enforcement")} for r in rulesets]
+                if isinstance(rulesets, list)
+                else None,
+                "branch_protection": prot,
+            },
+            "merge_settings": {
+                "squash": v.get("squashMergeAllowed"),
+                "merge": v.get("mergeCommitAllowed"),
+                "rebase": v.get("rebaseMergeAllowed"),
+                "delete_branch_on_merge": v.get("deleteBranchOnMerge"),
+            },
+            "security": {
+                "advanced_security": st("advanced_security"),
+                "secret_scanning": st("secret_scanning"),
+                "push_protection": st("secret_scanning_push_protection"),
+                "dependabot_alerts": None,
+            },
+            "enabled": bool(cfg.get("enabled")),
+            "warnings": warns,
+        }
+    )
     return d
 
 
@@ -3328,6 +3926,7 @@ def cmd_git_detect(ctx, a):
 
 
 # ------------------------------------------------------------------- git plan
+
 
 def run_argv(ctx, argv, stdin):
     """Execute one planned command; returns (ok, first stderr line)."""
@@ -3350,9 +3949,11 @@ def apply_commands(ctx, cmds, out_, plan_tier_ids=()):
         if c["id"] == "ruleset" and not ok and ("403" in err or "422" in err):
             err = "rulesets unavailable on this plan; main is protected only by the local Bash guard"
         if not ok and c["id"] in plan_tier_ids and ("403" in err or "422" in err):
-            out_["warnings"].append("environment reviewers need a paid plan on private repos; deploys "
-                                    "are NOT gated by GitHub. Use workflow_dispatch only and ask the "
-                                    "user before each run")
+            out_["warnings"].append(
+                "environment reviewers need a paid plan on private repos; deploys "
+                "are NOT gated by GitHub. Use workflow_dispatch only and ask the "
+                "user before each run"
+            )
             results.append({"id": c["id"], "ok": False, "stderr": err})
             continue
         results.append({"id": c["id"], "ok": ok, "stderr": err})
@@ -3376,8 +3977,7 @@ def cmd_git_plan(ctx, a):
     uvars = parse_vars(a.var)
     d = do_detect(ctx, cfg, run)
     default = d["default_branch"] or cfg.get("default_branch", "main")
-    base = effective_base(a, run, cfg) if (a.base or ((run or {}).get("git") or {}).get("base_branch")) \
-        else default
+    base = effective_base(a, run, cfg) if (a.base or ((run or {}).get("git") or {}).get("base_branch")) else default
     remote = cfg.get("remote", "origin")
     warns = list(d["warnings"])
     sec, perm = d["security"], d["permission"]
@@ -3391,12 +3991,14 @@ def cmd_git_plan(ctx, a):
     if perm != "ADMIN":
         warns.append(f"viewer permission on {repo} is {perm}: --apply needs ADMIN")
     # files
-    table = [("CODEOWNER", "CODEOWNERS", ".github/CODEOWNERS", True),
-             (None, "pull_request_template.md", ".github/pull_request_template.md", True),
-             (None, "workflows/ci.yml", ".github/workflows/ci.yml", True),
-             (None, "workflows/codeql.yml", ".github/workflows/codeql.yml", codeql),
-             (None, "dependabot.yml", ".github/dependabot.yml", bool(cfg.get("dependabot", True))),
-             (None, "workflows/sonar.yml", ".github/workflows/sonar.yml", bool(cfg.get("sonar", False)))]
+    table = [
+        ("CODEOWNER", "CODEOWNERS", ".github/CODEOWNERS", True),
+        (None, "pull_request_template.md", ".github/pull_request_template.md", True),
+        (None, "workflows/ci.yml", ".github/workflows/ci.yml", True),
+        (None, "workflows/codeql.yml", ".github/workflows/codeql.yml", codeql),
+        (None, "dependabot.yml", ".github/dependabot.yml", bool(cfg.get("dependabot", True))),
+        (None, "workflows/sonar.yml", ".github/workflows/sonar.yml", bool(cfg.get("sonar", False))),
+    ]
     values = {"REPO": repo, "BASE_BRANCH": base, "RUN_ID": run["id"] if run else ""}
     inferred = {}
     if "CODEOWNER" not in uvars:
@@ -3432,8 +4034,9 @@ def cmd_git_plan(ctx, a):
         files.append(file_entry(ctx, path, tpl, txt, a.write))
     # ruleset
     rs = json.loads(read_template("ruleset.main.json"))
-    rs.setdefault("conditions", {}).setdefault("ref_name", {})["include"] = \
+    rs.setdefault("conditions", {}).setdefault("ref_name", {})["include"] = (
         ["~DEFAULT_BRANCH"] if base == default else [f"refs/heads/{base}"]
+    )
     for rule in rs.get("rules", []):
         pr_ = rule.get("parameters", {})
         if rule.get("type") == "pull_request":
@@ -3452,45 +4055,81 @@ def cmd_git_plan(ctx, a):
         if cnt < 1 and a.apply:
             raise OrchError("make an initial commit first")
         if cnt < 1:
-            warns.append("remote is empty and there is no local commit: make an initial commit first "
-                         "(git add -A && git commit -m 'chore: initial commit'); 'bootstrap' cannot run until then")
-        cmds.append({"id": "bootstrap", "argv": ["git", "push", "-u", remote, f"HEAD:{base}"],
-                     "why": "empty remote: push the initial commit to the base branch"
-                            + (" (BLOCKED: no local commit yet)" if cnt < 1 else ""),
-                     "status": "pending"})
-    flags = ["--enable-squash-merge"] + ({"merge": ["--enable-merge-commit"], "rebase": ["--enable-rebase-merge"]}
-                                         .get(method, []))
+            warns.append(
+                "remote is empty and there is no local commit: make an initial commit first "
+                "(git add -A && git commit -m 'chore: initial commit'); 'bootstrap' cannot run until then"
+            )
+        cmds.append(
+            {
+                "id": "bootstrap",
+                "argv": ["git", "push", "-u", remote, f"HEAD:{base}"],
+                "why": "empty remote: push the initial commit to the base branch"
+                + (" (BLOCKED: no local commit yet)" if cnt < 1 else ""),
+                "status": "pending",
+            }
+        )
+    flags = ["--enable-squash-merge"] + (
+        {"merge": ["--enable-merge-commit"], "rebase": ["--enable-rebase-merge"]}.get(method, [])
+    )
     if cfg.get("delete_branch", True):
         flags.append("--delete-branch-on-merge")
-    done = ms["squash"] is True and (method == "squash" or ms.get(method) is True) and \
-        (not cfg.get("delete_branch", True) or ms["delete_branch_on_merge"] is True)
-    cmds.append({"id": "merge-settings", "argv": ["gh", "repo", "edit", repo, *flags],
-                 "why": "enable the configured merge method and branch cleanup (never disables anything)",
-                 "status": "satisfied" if done else "pending"})
+    done = (
+        ms["squash"] is True
+        and (method == "squash" or ms.get(method) is True)
+        and (not cfg.get("delete_branch", True) or ms["delete_branch_on_merge"] is True)
+    )
+    cmds.append(
+        {
+            "id": "merge-settings",
+            "argv": ["gh", "repo", "edit", repo, *flags],
+            "why": "enable the configured merge method and branch cleanup (never disables anything)",
+            "status": "satisfied" if done else "pending",
+        }
+    )
     if cfg.get("secret_scanning", True):
         sdone = sec["secret_scanning"] == "enabled" and sec["push_protection"] == "enabled"
-        cmds.append({"id": "security", "argv": ["gh", "api", "-X", "PATCH", f"repos/{repo}", "--input", "-"],
-                     "why": "enable secret scanning and push protection",
-                     "status": "satisfied" if sdone else "pending",
-                     "_input": json.dumps({"security_and_analysis": {
-                         "secret_scanning": {"status": "enabled"},
-                         "secret_scanning_push_protection": {"status": "enabled"}}})})
+        cmds.append(
+            {
+                "id": "security",
+                "argv": ["gh", "api", "-X", "PATCH", f"repos/{repo}", "--input", "-"],
+                "why": "enable secret scanning and push protection",
+                "status": "satisfied" if sdone else "pending",
+                "_input": json.dumps(
+                    {
+                        "security_and_analysis": {
+                            "secret_scanning": {"status": "enabled"},
+                            "secret_scanning_push_protection": {"status": "enabled"},
+                        }
+                    }
+                ),
+            }
+        )
     if cfg.get("dependabot", True):
-        cmds.append({"id": "dependabot-alerts",
-                     "argv": ["gh", "api", "-X", "PUT", f"repos/{repo}/vulnerability-alerts"],
-                     "why": "enable Dependabot alerts",
-                     "status": "satisfied" if sec["dependabot_alerts"] == "enabled" else "pending"})
+        cmds.append(
+            {
+                "id": "dependabot-alerts",
+                "argv": ["gh", "api", "-X", "PUT", f"repos/{repo}/vulnerability-alerts"],
+                "why": "enable Dependabot alerts",
+                "status": "satisfied" if sec["dependabot_alerts"] == "enabled" else "pending",
+            }
+        )
     existing = [r for r in (d["protection"]["rulesets"] or [])]
     ours = next((r for r in existing if r.get("name") == "orch-main"), None)
-    other = next((r for r in existing if r.get("name") != "orch-main"
-                  and r.get("target") == "branch" and r.get("enforcement") == "active"), None)
+    other = next(
+        (
+            r
+            for r in existing
+            if r.get("name") != "orch-main" and r.get("target") == "branch" and r.get("enforcement") == "active"
+        ),
+        None,
+    )
     rcmd = {"id": "ruleset", "why": f"protect {base}: PR + checks + linear history", "_input": json.dumps(rs)}
     if ours:
-        rcmd.update(argv=["gh", "api", "-X", "PUT", f"repos/{repo}/rulesets/{ours['id']}", "--input", "-"],
-                    status="pending")
+        rcmd.update(
+            argv=["gh", "api", "-X", "PUT", f"repos/{repo}/rulesets/{ours['id']}", "--input", "-"], status="pending"
+        )
     else:
-        rcmd.update(argv=["gh", "api", "-X", "POST", f"repos/{repo}/rulesets", "--input", "-"],
-                    status="pending")
+        rcmd.update(argv=["gh", "api", "-X", "POST", f"repos/{repo}/rulesets", "--input", "-"], status="pending")
     if not ours and (other or d["protection"]["branch_protection"]):
         name = other["name"] if other else "branch protection"
         rcmd["status"] = "skipped"
@@ -3498,10 +4137,20 @@ def cmd_git_plan(ctx, a):
     cmds.append(rcmd)
     if d["signals"]["workflows"]:
         warns.append("required_checks must match existing job names: " + ", ".join(d["signals"]["workflows"]))
-    out_ = {"repo": repo, "base_branch": base, "mode": d["mode"], "applied": False, "ruleset": rs,
-            "files": files, "commands": public_cmds(cmds),
-            "vars": {k: v for k, v in values.items() if k not in ("REPO", "BASE_BRANCH", "RUN_ID")},
-            "missing_vars": sorted(missing), "skipped": skipped, "warnings": warns, "results": None}
+    out_ = {
+        "repo": repo,
+        "base_branch": base,
+        "mode": d["mode"],
+        "applied": False,
+        "ruleset": rs,
+        "files": files,
+        "commands": public_cmds(cmds),
+        "vars": {k: v for k, v in values.items() if k not in ("REPO", "BASE_BRANCH", "RUN_ID")},
+        "missing_vars": sorted(missing),
+        "skipped": skipped,
+        "warnings": warns,
+        "results": None,
+    }
     rc = 0
     if a.apply:
         ok, results = apply_commands(ctx, cmds, out_)
@@ -3518,23 +4167,45 @@ def cmd_git_plan(ctx, a):
 
 # ------------------------------------------------------------------- git health
 
+
 def cmd_git_health(ctx, a):
     run, cfg, repo = v2_prep(ctx, a, need_run=a.create_tasks)
     base = effective_base(a, run, cfg)
     fail_on = set(cfg.get("health_fail_on") or [])
-    r = run_gh(["run", "list", "-R", repo, "--branch", base, "--limit", "20", "--json",
-                "databaseId,workflowName,status,conclusion,headSha,url,createdAt"])
+    r = run_gh(
+        [
+            "run",
+            "list",
+            "-R",
+            repo,
+            "--branch",
+            base,
+            "--limit",
+            "20",
+            "--json",
+            "databaseId,workflowName,status,conclusion,headSha,url,createdAt",
+        ]
+    )
     latest = {}
     for x in json.loads(r.stdout or "[]"):
         latest.setdefault(x.get("workflowName"), x)
-    ci = [{"workflow": w, "status": x.get("status"), "conclusion": x.get("conclusion"),
-           "sha": x.get("headSha"), "url": x.get("url")} for w, x in latest.items()]
+    ci = [
+        {
+            "workflow": w,
+            "status": x.get("status"),
+            "conclusion": x.get("conclusion"),
+            "sha": x.get("headSha"),
+            "url": x.get("url"),
+        }
+        for w, x in latest.items()
+    ]
     findings = []
     for c in ci:
         if c["conclusion"] in ("failure", "timed_out", "startup_failure"):
             slug = re.sub(r"[^a-z0-9]+", "-", c["workflow"].lower()).strip("-")
-            findings.append({"id": f"ci-{slug}", "kind": "ci", "summary": f"{c['workflow']} failing on {base}",
-                             "url": c["url"]})
+            findings.append(
+                {"id": f"ci-{slug}", "kind": "ci", "summary": f"{c['workflow']} failing on {base}", "url": c["url"]}
+            )
 
     def alerts(path, kind, prefix, sev, rule, where, secret=False):
         try:
@@ -3547,31 +4218,62 @@ def cmd_git_health(ctx, a):
         for al in data:
             s = sev(al)
             if secret or (s or "").lower() in fail_on:
-                blocking.append({"number": al.get("number"), "severity": s, "rule": rule(al),
-                                 "path": where(al), "url": al.get("html_url")})
-                findings.append({"id": f"{prefix}-{al.get('number')}", "kind": kind,
-                                 "summary": f"{rule(al)} in {where(al)}" if where(al) else str(rule(al)),
-                                 "url": al.get("html_url")})
+                blocking.append(
+                    {
+                        "number": al.get("number"),
+                        "severity": s,
+                        "rule": rule(al),
+                        "path": where(al),
+                        "url": al.get("html_url"),
+                    }
+                )
+                findings.append(
+                    {
+                        "id": f"{prefix}-{al.get('number')}",
+                        "kind": kind,
+                        "summary": f"{rule(al)} in {where(al)}" if where(al) else str(rule(al)),
+                        "url": al.get("html_url"),
+                    }
+                )
         return {"available": True, "open": len(data), "blocking": blocking}
 
-    cs = alerts(f"repos/{repo}/code-scanning/alerts?state=open&ref=refs/heads/{base}&per_page=100",
-                "code_scanning", "cs",
-                lambda al: (al.get("rule") or {}).get("security_severity_level") or (al.get("rule") or {}).get("severity"),
-                lambda al: (al.get("rule") or {}).get("id"),
-                lambda al: (((al.get("most_recent_instance") or {}).get("location")) or {}).get("path"))
-    dep = alerts(f"repos/{repo}/dependabot/alerts?state=open&per_page=100", "dependabot", "dep",
-                 lambda al: (al.get("security_advisory") or {}).get("severity"),
-                 lambda al: ((al.get("dependency") or {}).get("package") or {}).get("name") or "dependency",
-                 lambda al: (al.get("dependency") or {}).get("manifest_path"))
-    sec = alerts(f"repos/{repo}/secret-scanning/alerts?state=open&per_page=100", "secret_scanning", "secret",
-                 lambda al: "secret", lambda al: al.get("secret_type_display_name") or al.get("secret_type") or "secret",
-                 lambda al: None, secret=True)
+    cs = alerts(
+        f"repos/{repo}/code-scanning/alerts?state=open&ref=refs/heads/{base}&per_page=100",
+        "code_scanning",
+        "cs",
+        lambda al: (al.get("rule") or {}).get("security_severity_level") or (al.get("rule") or {}).get("severity"),
+        lambda al: (al.get("rule") or {}).get("id"),
+        lambda al: (((al.get("most_recent_instance") or {}).get("location")) or {}).get("path"),
+    )
+    dep = alerts(
+        f"repos/{repo}/dependabot/alerts?state=open&per_page=100",
+        "dependabot",
+        "dep",
+        lambda al: (al.get("security_advisory") or {}).get("severity"),
+        lambda al: ((al.get("dependency") or {}).get("package") or {}).get("name") or "dependency",
+        lambda al: (al.get("dependency") or {}).get("manifest_path"),
+    )
+    sec = alerts(
+        f"repos/{repo}/secret-scanning/alerts?state=open&per_page=100",
+        "secret_scanning",
+        "secret",
+        lambda al: "secret",
+        lambda al: al.get("secret_type_display_name") or al.get("secret_type") or "secret",
+        lambda al: None,
+        secret=True,
+    )
     failing = any(f["kind"] == "ci" for f in findings)
     healthy = not findings and not failing
     created = []
     if a.create_tasks:
-        guardian = next((x["name"] for x in run["team"]["agents"]
-                         if x["name"] == "main-guardian" or x.get("extends") == "main-guardian"), None)
+        guardian = next(
+            (
+                x["name"]
+                for x in run["team"]["agents"]
+                if x["name"] == "main-guardian" or x.get("extends") == "main-guardian"
+            ),
+            None,
+        )
         if not guardian:
             raise OrchError("add a main-guardian agent first (team create)")
         have = {t.get("finding") for t in run["tasks"].values()}
@@ -3580,7 +4282,9 @@ def cmd_git_health(ctx, a):
                 continue
             n = 1 + max([int(m.group(1)) for k in run["tasks"] if (m := re.fullmatch(r"H(\d+)", k))] or [0])
             tid = f"H{n}"
-            t = new_task(f"Fix {f['summary']}", guardian, [], None, "", [f"{f['id']} resolved on {base} (git health)"], True)
+            t = new_task(
+                f"Fix {f['summary']}", guardian, [], None, "", [f"{f['id']} resolved on {base} (git health)"], True
+            )
             t["finding"] = f["id"]
             t["history"].append({"ts": now(), "event": "added"})
             run["tasks"][tid] = t
@@ -3589,18 +4293,50 @@ def cmd_git_health(ctx, a):
         if created:
             ctx.save_run(run)
             v2_log(ctx, run, "git_health", created=created)
-    emit({"repo": repo, "base_branch": base, "healthy": healthy, "ci": ci,
-          "alerts": {"code_scanning": cs, "dependabot": dep, "secret_scanning": sec},
-          "findings": findings, "tasks_created": created})
+    emit(
+        {
+            "repo": repo,
+            "base_branch": base,
+            "healthy": healthy,
+            "ci": ci,
+            "alerts": {"code_scanning": cs, "dependabot": dep, "secret_scanning": sec},
+            "findings": findings,
+            "tasks_created": created,
+        }
+    )
     return 0 if healthy else 3
 
 
-def new_task(title, agent, depends_on, owns, description, acceptance, git, model=None, size=None,
-             verify=None, priority=None, minutes=None):
-    t = {"title": title, "agent": agent, "depends_on": depends_on, "owns": owns or None,
-         "model": model, "size": size, "verify": verify or [], "priority": priority, "minutes": minutes,
-         "description": description or "", "acceptance": acceptance, "status": "pending",
-         "attempts": 0, "history": []}
+def new_task(
+    title,
+    agent,
+    depends_on,
+    owns,
+    description,
+    acceptance,
+    git,
+    model=None,
+    size=None,
+    verify=None,
+    priority=None,
+    minutes=None,
+):
+    t = {
+        "title": title,
+        "agent": agent,
+        "depends_on": depends_on,
+        "owns": owns or None,
+        "model": model,
+        "size": size,
+        "verify": verify or [],
+        "priority": priority,
+        "minutes": minutes,
+        "description": description or "",
+        "acceptance": acceptance,
+        "status": "pending",
+        "attempts": 0,
+        "history": [],
+    }
     if git:
         t.update(branch=None, pr=None, review_rounds=0, finding=None)
     return t
@@ -3616,14 +4352,14 @@ def cmd_git(ctx, a):
 
 # -------------------------------------------------------------------------- PR
 
+
 def branch_name(cfg, run, tid, title):
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40]
     return f"{cfg.get('branch_prefix', 'orch')}/{run['id']}/{tid.lower()}-{slug}"
 
 
 def task_globs(run, t):
-    return t.get("owns") or next((x.get("owns", []) for x in run["team"]["agents"]
-                                  if x["name"] == t["agent"]), [])
+    return t.get("owns") or next((x.get("owns", []) for x in run["team"]["agents"] if x["name"] == t["agent"]), [])
 
 
 def need_task(run, tid):
@@ -3676,8 +4412,9 @@ def cmd_pr_open(ctx, a):
         raise OrchError(f"git rev-list: {((c.stderr or '').strip().splitlines() or ['failed'])[0]}")
     if int(c.stdout.strip() or 0) == 0:
         raise OrchError(f"nothing to open: {br} has no commits ahead of {base}")
-    files = [x for x in run_git(["diff", "--name-only", f"{remote}/{base}...{br}"], cwd).stdout.splitlines()
-             if x.strip()]
+    files = [
+        x for x in run_git(["diff", "--name-only", f"{remote}/{base}...{br}"], cwd).stdout.splitlines() if x.strip()
+    ]
     globs = task_globs(run, t)
     outside = [x for x in files if not owned_by(x, globs)]
     if outside:
@@ -3688,30 +4425,57 @@ def cmd_pr_open(ctx, a):
     title = a.title or f"{ptype}: {t['title']} [{tid}]"
     push = ["git", "push", "-u", remote, br]
     cmds = [{"argv": ["git", "fetch", remote, base]}, {"argv": push}]
-    create = lambda bf: ["gh", "pr", "create", "-R", repo, "--base", base, "--head", br,  # noqa: E731
-                         "--title", title, "--body-file", bf] + (["--draft"] if a.draft else [])
+    create = lambda bf: (
+        [
+            "gh",
+            "pr",
+            "create",
+            "-R",
+            repo,
+            "--base",
+            base,
+            "--head",
+            br,  # noqa: E731
+            "--title",
+            title,
+            "--body-file",
+            bf,
+        ]
+        + (["--draft"] if a.draft else [])
+    )
     if not existing:
         cmds.append({"argv": create("<tmp>")})
-        body, _ = render(read_template("pull_request_template.md"), {
-            "TASK_ID": tid, "TASK_TITLE": t["title"], "RUN_ID": run["id"],
-            "ACCEPTANCE": "\n".join(f"- [ ] {x}" for x in t.get("acceptance", [])) or "- [ ] (none listed)",
-            "SUMMARY": a.summary or "_pending_"}, fallback="<!-- fill in -->",
-            multiline=("ACCEPTANCE", "SUMMARY"))
+        body, _ = render(
+            read_template("pull_request_template.md"),
+            {
+                "TASK_ID": tid,
+                "TASK_TITLE": t["title"],
+                "RUN_ID": run["id"],
+                "ACCEPTANCE": "\n".join(f"- [ ] {x}" for x in t.get("acceptance", [])) or "- [ ] (none listed)",
+                "SUMMARY": a.summary or "_pending_",
+            },
+            fallback="<!-- fill in -->",
+            multiline=("ACCEPTANCE", "SUMMARY"),
+        )
     head = run_git(["rev-parse", br], cwd).stdout.strip()
-    out_ = {"task": tid, "branch": br, "pushed": False, "existing": existing,
-            "pr": ({k: old.get(k) for k in ("number", "url", "state", "head_sha")} if existing else None),
-            "warnings": [],
-            "identity_warnings": [f"commit author {e} is not {t['agent']}'s expected {idn['email']}" for e in bad]}
+    out_ = {
+        "task": tid,
+        "branch": br,
+        "pushed": False,
+        "existing": existing,
+        "pr": ({k: old.get(k) for k in ("number", "url", "state", "head_sha")} if existing else None),
+        "warnings": [],
+        "identity_warnings": [f"commit author {e} is not {t['agent']}'s expected {idn['email']}" for e in bad],
+    }
     if a.dry_run:
         out_.update(dry_run=True, commands=cmds)
         emit(out_)
         return 0
     p = run_git(push[1:], cwd)
     if p.returncode != 0:
-        err = (p.stderr or "")
+        err = p.stderr or ""
         if re.search(r"non-fast-forward|rejected|fetch first", err):
-            raise OrchError("push rejected (non-fast-forward); merge or rebase "
-                            f"{base} locally, never force-push")
+            raise OrchError(f"push rejected (non-fast-forward); merge or rebase {base} locally, never force-push")
         raise OrchError(f"git push: {(err.strip().splitlines() or ['failed'])[0]}")
     out_["pushed"] = True
     if existing:
@@ -3721,8 +4485,9 @@ def cmd_pr_open(ctx, a):
         pr = old
     else:
         # a crash or timeout after `gh pr create` leaves a PR we never recorded: adopt it
-        found = json.loads(run_gh(["pr", "list", "-R", repo, "--head", br, "--state", "open",
-                                   "--json", "number,url"]).stdout or "[]")
+        found = json.loads(
+            run_gh(["pr", "list", "-R", repo, "--head", br, "--state", "open", "--json", "number,url"]).stdout or "[]"
+        )
         if found:
             url = [found[0]["url"]]
             out_["warnings"].append("this branch already had an open PR: recorded it instead of creating one")
@@ -3732,10 +4497,19 @@ def cmd_pr_open(ctx, a):
                 url = run_gh(create(tmp)[1:]).stdout.strip().splitlines()[-1:] or [""]
             finally:
                 os.unlink(tmp)
-        pr = {"number": pr_number_from(url[0]), "url": url[0], "state": "open", "escalated": False,
-              "head_sha": head, "reviewed_sha": None, "review": "none", "checks": "pending",
-              "gate": {"review": False, "checks": False, "ownership": True, "mergeable": True, "ready": False},
-              "merged_sha": None, "updated": now()}
+        pr = {
+            "number": pr_number_from(url[0]),
+            "url": url[0],
+            "state": "open",
+            "escalated": False,
+            "head_sha": head,
+            "reviewed_sha": None,
+            "review": "none",
+            "checks": "pending",
+            "gate": {"review": False, "checks": False, "ownership": True, "mergeable": True, "ready": False},
+            "merged_sha": None,
+            "updated": now(),
+        }
         t["pr"] = pr
     out_["pr"] = {k: pr.get(k) for k in ("number", "url", "state", "head_sha")}
     ctx.save_run(run)
@@ -3761,19 +4535,44 @@ def cmd_pr_review(ctx, a):
     k = t.get("review_rounds", 0) + 1
     maxr = int(cfg.get("max_review_rounds", 2))
     if a.verdict == "changes" and k > maxr:
-        raise OrchError(f"round limit of {maxr} reached for {tid}: approve it, or `backlog add` what is "
-                        "left and `task skip` it. Another changes round is not posted")
-    marker = f"<!-- orch-review task={tid} round={k} verdict={'approve' if a.verdict == 'approve' else 'changes'} sha={head} -->"
+        raise OrchError(
+            f"round limit of {maxr} reached for {tid}: approve it, or `backlog add` what is "
+            "left and `task skip` it. Another changes round is not posted"
+        )
+    marker = f"<!-- orch-review task={tid} round={k} verdict={a.verdict} sha={head} -->"
     text = marker + "\n" + body
     state = "success" if a.verdict == "approve" else "failure"
     desc = f"{tid} round {k}: {a.verdict}"
-    cmds = [{"argv": ["gh", "pr", "review", str(n), "-R", repo, "--comment", "--body-file", "<tmp>"]},
-            {"argv": ["gh", "api", "-X", "POST", f"repos/{repo}/statuses/{head}", "-f", f"state={state}",
-                      "-f", "context=orch/review", "-f", f"description={desc}"]}]
+    cmds = [
+        {"argv": ["gh", "pr", "review", str(n), "-R", repo, "--comment", "--body-file", "<tmp>"]},
+        {
+            "argv": [
+                "gh",
+                "api",
+                "-X",
+                "POST",
+                f"repos/{repo}/statuses/{head}",
+                "-f",
+                f"state={state}",
+                "-f",
+                "context=orch/review",
+                "-f",
+                f"description={desc}",
+            ]
+        },
+    ]
     escalated = a.verdict == "changes" and k >= maxr
-    out_ = {"task": tid, "pr": n, "round": k, "max_rounds": maxr, "verdict": a.verdict,
-            "state": "approved" if a.verdict == "approve" else "changes_requested",
-            "escalated": escalated, "head_sha": head, "status_context": "orch/review"}
+    out_ = {
+        "task": tid,
+        "pr": n,
+        "round": k,
+        "max_rounds": maxr,
+        "verdict": a.verdict,
+        "state": "approved" if a.verdict == "approve" else "changes_requested",
+        "escalated": escalated,
+        "head_sha": head,
+        "status_context": "orch/review",
+    }
     if a.dry_run:
         out_.update(dry_run=True, commands=cmds)
         emit(out_)
@@ -3785,22 +4584,30 @@ def cmd_pr_review(ctx, a):
         os.unlink(tmp)
     run_gh(cmds[1]["argv"][1:])
     t["review_rounds"] = k
-    pr.update(reviewed_sha=head, state=out_["state"], escalated=escalated, updated=now(),
-              review="approved" if a.verdict == "approve" else "changes_requested")
+    pr.update(
+        reviewed_sha=head,
+        state=out_["state"],
+        escalated=escalated,
+        updated=now(),
+        review="approved" if a.verdict == "approve" else "changes_requested",
+    )
     ctx.save_run(run)
     v2_log(ctx, run, "pr_review", task=tid, round=k, verdict=a.verdict)
     emit(out_)
     return 3 if escalated else 0
 
 
-PR_FIELDS = ("number,url,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,"
-             "statusCheckRollup,files,mergedAt,mergeCommit")
+PR_FIELDS = (
+    "number,url,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,"
+    "statusCheckRollup,files,mergedAt,mergeCommit"
+)
 
 
 def norm_check(e):
     raw = str(e.get("conclusion") or e.get("state") or "").upper()
-    st = {"SUCCESS": "success", "SKIPPED": "skipped", "NEUTRAL": "neutral"}.get(raw) or \
-        ("failure" if raw in CHECK_FAIL else "pending")
+    st = {"SUCCESS": "success", "SKIPPED": "skipped", "NEUTRAL": "neutral"}.get(raw) or (
+        "failure" if raw in CHECK_FAIL else "pending"
+    )
     return {"name": e.get("name") or e.get("context"), "state": st}
 
 
@@ -3835,10 +4642,17 @@ def pr_evaluate(ctx, run, cfg, repo, tid, persist=True):
     else:
         review = "none"
     outside = [f["path"] for f in g.get("files") or [] if not owned_by(f["path"], task_globs(run, t))]
-    mergeable = g.get("mergeable") != "CONFLICTING" and not g.get("isDraft") and \
-        g.get("mergeStateStatus") not in ("BLOCKED", "DIRTY")
-    gate = {"review": review == "approved", "checks": summary in ("success", "none"),
-            "ownership": not outside, "mergeable": bool(mergeable)}
+    mergeable = (
+        g.get("mergeable") != "CONFLICTING"
+        and not g.get("isDraft")
+        and g.get("mergeStateStatus") not in ("BLOCKED", "DIRTY")
+    )
+    gate = {
+        "review": review == "approved",
+        "checks": summary in ("success", "none"),
+        "ownership": not outside,
+        "mergeable": bool(mergeable),
+    }
     gate["ready"] = all(gate.values())
     blocked = []
     if review == "stale":
@@ -3862,16 +4676,23 @@ def pr_evaluate(ctx, run, cfg, repo, tid, persist=True):
         pr["merged_sha"] = g["mergeCommit"]["oid"]
     if persist:
         ctx.save_run(run)
-    return {"task": tid, "pr": {"number": pr["number"], "state": state, "head_sha": head},
-            "checks": {"summary": summary, "required": required, "other": other}, "review": review,
-            "files_outside_ownership": outside, "gate": gate, "blocked_by": blocked}
+    return {
+        "task": tid,
+        "pr": {"number": pr["number"], "state": state, "head_sha": head},
+        "checks": {"summary": summary, "required": required, "other": other},
+        "review": review,
+        "files_outside_ownership": outside,
+        "gate": gate,
+        "blocked_by": blocked,
+    }
 
 
 def cmd_pr_status(ctx, a):
     run, cfg, repo = v2_prep(ctx, a, True)
     if a.all:
-        tids = [k for k in run["order"] if (run["tasks"][k].get("pr") or {}).get("state")
-                not in (None, "merged", "closed")]
+        tids = [
+            k for k in run["order"] if (run["tasks"][k].get("pr") or {}).get("state") not in (None, "merged", "closed")
+        ]
         res = [pr_evaluate(ctx, run, cfg, repo, k, persist=False) for k in tids]
         ctx.save_run(run)
         emit({"prs": res})
@@ -3895,22 +4716,35 @@ def cmd_pr_merge(ctx, a):
     blocked = list(ev["blocked_by"])
     if ev["gate"]["ready"] and not cfg.get("auto_merge", True) and not a.yes:
         blocked.append("auto_merge is off: merge needs --yes (user approval)")
-    warns = [f"non-required check failing: {e['name']}" for e in ev["checks"]["other"]
-             if e["state"] == "failure"]
-    out_ = {"task": tid, "pr": pr["number"], "merged": False, "method": method, "merge_commit": None,
-            "gate": ev["gate"], "blocked_by": blocked, "warnings": warns}
+    warns = [f"non-required check failing: {e['name']}" for e in ev["checks"]["other"] if e["state"] == "failure"]
+    out_ = {
+        "task": tid,
+        "pr": pr["number"],
+        "merged": False,
+        "method": method,
+        "merge_commit": None,
+        "gate": ev["gate"],
+        "blocked_by": blocked,
+        "warnings": warns,
+    }
     if blocked:
         emit(out_)
         return 3
-    argv = ["gh", "pr", "merge", str(pr["number"]), "-R", repo, f"--{method}"] + \
-        (["--delete-branch"] if cfg.get("delete_branch", True) else []) + \
-        ["--match-head-commit", ev["pr"]["head_sha"]]
+    argv = (
+        ["gh", "pr", "merge", str(pr["number"]), "-R", repo, f"--{method}"]
+        + (["--delete-branch"] if cfg.get("delete_branch", True) else [])
+        + ["--match-head-commit", ev["pr"]["head_sha"]]
+    )
     if method == "squash" and t.get("branch"):
         emails = branch_emails(ctx, cfg, a, run, t["branch"])
         author = (agent_ident(ctx, cfg, run, t["agent"]) or {}).get("email", "").lower()
-        trailers = [i["trailer"] for x in run["team"]["agents"] if x["name"] not in (t["agent"], "orchestrator")
-                    for i in [agent_ident(ctx, cfg, run, x["name"])] if i and i["email"].lower() in emails
-                    and i["email"].lower() != author]
+        trailers = [
+            i["trailer"]
+            for x in run["team"]["agents"]
+            if x["name"] not in (t["agent"], "orchestrator")
+            for i in [agent_ident(ctx, cfg, run, x["name"])]
+            if i and i["email"].lower() in emails and i["email"].lower() != author
+        ]
         if trailers:
             argv += ["--body", "\n".join(trailers)]
             out_["co_authors"] = trailers
@@ -3920,8 +4754,12 @@ def cmd_pr_merge(ctx, a):
         return 0
     run_gh(argv[1:])
     try:
-        sha = (json.loads(run_gh(["pr", "view", str(pr["number"]), "-R", repo, "--json", "mergeCommit"]).stdout)
-               .get("mergeCommit") or {}).get("oid")
+        sha = (
+            json.loads(run_gh(["pr", "view", str(pr["number"]), "-R", repo, "--json", "mergeCommit"]).stdout).get(
+                "mergeCommit"
+            )
+            or {}
+        ).get("oid")
     except (OrchError, json.JSONDecodeError):
         sha = None
     pr.update(state="merged", merged_sha=sha, updated=now())
@@ -3939,15 +4777,18 @@ def cmd_pr(ctx, a):
     if a.action == "review" and not a.verdict:
         print("error: pr review needs --verdict approve|changes", file=sys.stderr)
         return 2
-    return {"open": cmd_pr_open, "review": cmd_pr_review, "status": cmd_pr_status,
-            "merge": cmd_pr_merge}[a.action](ctx, a)
+    return {"open": cmd_pr_open, "review": cmd_pr_review, "status": cmd_pr_status, "merge": cmd_pr_merge}[a.action](
+        ctx, a
+    )
 
 
 # ----------------------------------------------------------------------- deploy
 
+
 def validate_answers(ans):
     def bad(f, why):
         raise OrchError(f"invalid answers: {f}: {why}")
+
     warns = []
     if not isinstance(ans, dict):
         bad("(root)", "must be an object")
@@ -3959,8 +4800,11 @@ def validate_answers(ans):
         if envs and envs != ["github-pages"]:
             warns.append("pages deploys only to the github-pages environment; environments overridden")
         envs = ["github-pages"]
-    if not isinstance(envs, list) or not envs or not all(
-            isinstance(e, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", e) for e in envs):
+    if (
+        not isinstance(envs, list)
+        or not envs
+        or not all(isinstance(e, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", e) for e in envs)
+    ):
         bad("environments", "must be a non-empty list of environment names")
     for f in ("approvers",):
         if ans.get(f) is not None and not (isinstance(ans[f], list) and all(isinstance(x, str) for x in ans[f])):
@@ -3980,8 +4824,9 @@ def validate_answers(ans):
     if not isinstance(ans.get("variables") or {}, dict):
         bad("variables", "must be an object keyed by environment")
     cc = ans.get("custom_credentials") or []
-    if not isinstance(cc, list) or not all(isinstance(c, dict) and c.get("name") and
-                                           c.get("kind") in ("secret", "variable", "trust") for c in cc):
+    if not isinstance(cc, list) or not all(
+        isinstance(c, dict) and c.get("name") and c.get("kind") in ("secret", "variable", "trust") for c in cc
+    ):
         bad("custom_credentials", "each entry needs name and kind secret|variable|trust")
     return target, envs, smoke, warns
 
@@ -4016,13 +4861,20 @@ def cmd_deploy(ctx, a):
     else:
         text = read_template(f"workflows/{tpl}")
         for env in envs:
-            vals = {"REPO": repo, "BASE_BRANCH": base, "RUN_ID": run["id"] if run else "",
-                    "ENVIRONMENT": env, "BUILD_CMD": ans.get("build_cmd"), "OUTPUT_DIR": ans.get("output_dir"),
-                    "APP_NAME": ans.get("app_name") or ("-" if target == "render" else None),
-                    "DEPLOY_CMD": ans.get("deploy_cmd"), "SMOKE_URL": smoke.get(env),
-                    "VERCEL_PROD_FLAG": "--prod" if env == "production" else "",
-                    "NETLIFY_PROD_FLAG": "--prod" if env == "production" else "",
-                    "CONTAINER_HOST": target}
+            vals = {
+                "REPO": repo,
+                "BASE_BRANCH": base,
+                "RUN_ID": run["id"] if run else "",
+                "ENVIRONMENT": env,
+                "BUILD_CMD": ans.get("build_cmd"),
+                "OUTPUT_DIR": ans.get("output_dir"),
+                "APP_NAME": ans.get("app_name") or ("-" if target == "render" else None),
+                "DEPLOY_CMD": ans.get("deploy_cmd"),
+                "SMOKE_URL": smoke.get(env),
+                "VERCEL_PROD_FLAG": "--prod" if env == "production" else "",
+                "NETLIFY_PROD_FLAG": "--prod" if env == "production" else "",
+                "CONTAINER_HOST": target,
+            }
             vals.update(uvars)
             txt, miss = render(text, vals)
             missing += [m for m in miss if m not in missing]
@@ -4031,8 +4883,9 @@ def cmd_deploy(ctx, a):
             raise OrchError("missing --var: " + ", ".join(sorted(missing)))
         files = [file_entry(ctx, p, f"workflows/{tpl}", txt, a.write) for p, txt in rendered]
     # credentials
-    items = [(n, k, o) for n, k, o in CATALOG[target]] + \
-        [(c["name"], c["kind"], c.get("obtain", "")) for c in ans.get("custom_credentials") or []]
+    items = [(n, k, o) for n, k, o in CATALOG[target]] + [
+        (c["name"], c["kind"], c.get("obtain", "")) for c in ans.get("custom_credentials") or []
+    ]
     present = {}
     for env in envs:
         for kind, sub in (("secret", "secret"), ("variable", "variable")):
@@ -4050,42 +4903,91 @@ def cmd_deploy(ctx, a):
             else:
                 store = f"gh {kind} set {name} -R {repo} --env {env}"
             have = present.get((env, kind)) if kind != "trust" else None
-            creds.append({"name": name, "kind": kind, "scope": "environment", "environment": env,
-                          "required": True, "obtain": obtain, "store": store,
-                          "present": None if have is None else name in have})
+            creds.append(
+                {
+                    "name": name,
+                    "kind": kind,
+                    "scope": "environment",
+                    "environment": env,
+                    "required": True,
+                    "obtain": obtain,
+                    "store": store,
+                    "present": None if have is None else name in have,
+                }
+            )
     # settings commands
     cmds = []
     for env in envs:
-        cmds.append({"id": f"env-{env}", "why": "required reviewers gate every deploy",
-                     "argv": ["gh", "api", "-X", "PUT", f"repos/{repo}/environments/{env}", "--input", "-"],
-                     "status": "pending",
-                     "_input": json.dumps({"reviewers": [{"type": "User", "id": i} for i in ids],
-                                           "deployment_branch_policy": {"protected_branches": True,
-                                                                        "custom_branch_policies": False}})})
+        cmds.append(
+            {
+                "id": f"env-{env}",
+                "why": "required reviewers gate every deploy",
+                "argv": ["gh", "api", "-X", "PUT", f"repos/{repo}/environments/{env}", "--input", "-"],
+                "status": "pending",
+                "_input": json.dumps(
+                    {
+                        "reviewers": [{"type": "User", "id": i} for i in ids],
+                        "deployment_branch_policy": {"protected_branches": True, "custom_branch_policies": False},
+                    }
+                ),
+            }
+        )
     if target == "pages":
         exists = True
         try:
             run_gh(["api", f"repos/{repo}/pages"])
         except OrchError:
             exists = False
-        cmds.append({"id": "pages-source", "why": "publish Pages from GitHub Actions",
-                     "argv": ["gh", "api", "-X", "PUT" if exists else "POST", f"repos/{repo}/pages",
-                              "-f", "build_type=workflow"], "status": "pending"})
+        cmds.append(
+            {
+                "id": "pages-source",
+                "why": "publish Pages from GitHub Actions",
+                "argv": [
+                    "gh",
+                    "api",
+                    "-X",
+                    "PUT" if exists else "POST",
+                    f"repos/{repo}/pages",
+                    "-f",
+                    "build_type=workflow",
+                ],
+                "status": "pending",
+            }
+        )
         if ans.get("domain"):
-            cmds.append({"id": "pages-domain", "why": "custom domain",
-                         "argv": ["gh", "api", "-X", "PUT", f"repos/{repo}/pages", "-f", f"cname={ans['domain']}"],
-                         "status": "pending"})
+            cmds.append(
+                {
+                    "id": "pages-domain",
+                    "why": "custom domain",
+                    "argv": ["gh", "api", "-X", "PUT", f"repos/{repo}/pages", "-f", f"cname={ans['domain']}"],
+                    "status": "pending",
+                }
+            )
     if not ans.get("self_service"):
         for env in envs:
             for name, kind, _ in items:
                 v = (vars_.get(env) or {}).get(name)
                 if kind == "variable" and v:
-                    cmds.append({"id": f"var-{env}-{name}", "why": "non-secret identifier",
-                                 "argv": ["gh", "variable", "set", name, "-R", repo, "--env", env, "--body", str(v)],
-                                 "status": "pending"})
-    out_ = {"target": target, "template": f"workflows/{tpl}" if tpl else None, "environments": envs,
-            "files": files, "credentials": creds, "settings_commands": public_cmds(cmds),
-            "approval_required": True, "missing_vars": sorted(missing), "warnings": warns, "results": None}
+                    cmds.append(
+                        {
+                            "id": f"var-{env}-{name}",
+                            "why": "non-secret identifier",
+                            "argv": ["gh", "variable", "set", name, "-R", repo, "--env", env, "--body", str(v)],
+                            "status": "pending",
+                        }
+                    )
+    out_ = {
+        "target": target,
+        "template": f"workflows/{tpl}" if tpl else None,
+        "environments": envs,
+        "files": files,
+        "credentials": creds,
+        "settings_commands": public_cmds(cmds),
+        "approval_required": True,
+        "missing_vars": sorted(missing),
+        "warnings": warns,
+        "results": None,
+    }
     if run:
         run["deploy"] = {"answers": ans, "plan": {k: v for k, v in out_.items() if k != "results"}}
         ctx.save_run(run)
@@ -4104,6 +5006,7 @@ def cmd_deploy(ctx, a):
 
 
 # ------------------------------------------------------------------ Bash guard
+
 
 def split_segments(s):
     """Split on && || ; | & newline (and subshell/backtick delimiters) outside quotes.
@@ -4127,12 +5030,12 @@ def split_segments(s):
         elif c in ";\n`()":
             segs.append("".join(cur))
             cur = []
-        elif c == "&" and (s[i - 1:i] in (">", "<") or s[i + 1:i + 2] == ">"):
+        elif c == "&" and (s[i - 1 : i] in (">", "<") or s[i + 1 : i + 2] == ">"):
             cur.append(c)
         elif c in "&|":
             segs.append("".join(cur))
             cur = []
-            if s[i + 1:i + 2] == c:
+            if s[i + 1 : i + 2] == c:
                 i += 1
         else:
             cur.append(c)
@@ -4142,8 +5045,16 @@ def split_segments(s):
 
 
 GUARD_RISKY = re.compile(r"push|merge|secret|pending_deployments")
-A1_KEYS = ("rulesets", "/protection", "environments", "pages", "actions/secrets", "actions/variables",
-           "collaborators", "/alerts/")
+A1_KEYS = (
+    "rulesets",
+    "/protection",
+    "environments",
+    "pages",
+    "actions/secrets",
+    "actions/variables",
+    "collaborators",
+    "/alerts/",
+)
 
 
 def git_push_hits(args, env):
@@ -4159,7 +5070,7 @@ def git_push_hits(args, env):
     if i >= len(args) or args[i] != "push":
         return []
     force = allf = False
-    pos, j, rest = [], 0, args[i + 1:]
+    pos, j, rest = [], 0, args[i + 1 :]
     while j < len(rest):
         t = rest[j]
         if t.startswith("--"):
@@ -4203,15 +5114,20 @@ def gh_guard_hits(args):
     words = [x for x in args if not x.startswith("-")]
     hits = []
     if words[:2] == ["pr", "merge"]:
-        hits.append((3, "deny", "merge through orch.py pr merge <task>, which requires an approved "
-                                "review and green checks"))
+        hits.append(
+            (3, "deny", "merge through orch.py pr merge <task>, which requires an approved review and green checks")
+        )
     if "--admin" in args:
         hits.append((4, "deny", "--admin bypasses protection; not allowed"))
-    if words[:1] == ["api"] and any("/statuses/" in x or "/pending_deployments" in x for x in args) \
-            or words[:2] == ["run", "approve"]:
+    if (
+        words[:1] == ["api"]
+        and any("/statuses/" in x or "/pending_deployments" in x for x in args)
+        or words[:2] == ["run", "approve"]
+    ):
         hits.append((5, "deny", "review status and deployment approvals are set only by orch.py / the user"))
-    ask = (words[:1] in (["secret"], ["variable"]) and words[1:2] in (["set"], ["delete"], ["remove"])) or \
-        words[:2] in (["workflow", "run"], ["repo", "edit"], ["release", "create"])
+    ask = (words[:1] in (["secret"], ["variable"]) and words[1:2] in (["set"], ["delete"], ["remove"])) or words[
+        :2
+    ] in (["workflow", "run"], ["repo", "edit"], ["release", "create"])
     if words[:1] == ["api"]:
         method = None
         for k, x in enumerate(args):
@@ -4223,16 +5139,27 @@ def gh_guard_hits(args):
                 method = x[2:]
         if method is None and any(x in ("-f", "-F", "--field", "--raw-field", "--input") for x in args):
             method = "POST"
-        if (method or "GET").upper() in ("POST", "PUT", "PATCH", "DELETE") and \
-                any("repos/" in x and any(k in x for k in A1_KEYS) for x in args):
+        if (method or "GET").upper() in ("POST", "PUT", "PATCH", "DELETE") and any(
+            "repos/" in x and any(k in x for k in A1_KEYS) for x in args
+        ):
             ask = True
     if ask:
         hits.append((9, "ask", "repo setting / secret / deploy change: needs explicit user approval"))
     return hits
 
 
-OPT_VALUES = {"--run", "--type", "--title", "--summary", "--verdict", "--body-file", "--base", "--var",
-              "--answers", "--project"}
+OPT_VALUES = {
+    "--run",
+    "--type",
+    "--title",
+    "--summary",
+    "--verdict",
+    "--body-file",
+    "--base",
+    "--var",
+    "--answers",
+    "--project",
+}
 
 
 def orch_guard_hits(args, env):
@@ -4277,8 +5204,9 @@ def guard_hits(cmd, env, depth=0):
         prog = os.path.basename(toks[0])
         if prog in ("bash", "sh", "zsh") and depth < 3:
             for k, x in enumerate(toks[1:], 1):
-                if (x == "-c" or (x.startswith("-") and not x.startswith("--") and x.endswith("c"))) \
-                        and k + 1 < len(toks):
+                if (x == "-c" or (x.startswith("-") and not x.startswith("--") and x.endswith("c"))) and k + 1 < len(
+                    toks
+                ):
                     hits += guard_hits(toks[k + 1], env, depth + 1)
                     break
         elif prog == "eval" and depth < 3:
@@ -4290,7 +5218,7 @@ def guard_hits(cmd, env, depth=0):
         else:
             k = next((k for k, x in enumerate(toks[:3]) if os.path.basename(x) == "orch.py"), None)
             if k is not None:
-                hits += orch_guard_hits(toks[k + 1:], env)
+                hits += orch_guard_hits(toks[k + 1 :], env)
     return hits
 
 
@@ -4318,20 +5246,25 @@ def bash_guard(ctx, p):
         rn = run if not run_id or run_id == rid else read_json(ctx.run_dir(run_id) / "run.json")
         return ((rn or {}).get("tasks", {}).get(tid) or {}).get("agent")
 
-    env = {"base": ((run or {}).get("git") or {}).get("base_branch") or cfg.get("default_branch", "main"),
-           "cwd": cwd, "agent": agent, "caller": caller, "task_agent": task_agent,
-           "cur": lambda d: run_git(["rev-parse", "--abbrev-ref", "HEAD"], d).stdout.strip()}
+    env = {
+        "base": ((run or {}).get("git") or {}).get("base_branch") or cfg.get("default_branch", "main"),
+        "cwd": cwd,
+        "agent": agent,
+        "caller": caller,
+        "task_agent": task_agent,
+        "cur": lambda d: run_git(["rev-parse", "--abbrev-ref", "HEAD"], d).stdout.strip(),
+    }
     hits = guard_hits(cmd, env)
     if not hits:
         return
     _, decision, reason = min(hits, key=lambda h: h[0])
     if decision == "deny" and run:
         ctx.log(run["id"], "git_guard_denied", command=cmd)
-    hook_output("PreToolUse", permissionDecision=decision,
-                permissionDecisionReason=f"agent-orchestrator: {reason}")
+    hook_output("PreToolUse", permissionDecision=decision, permissionDecisionReason=f"agent-orchestrator: {reason}")
 
 
 # ------------------------------------------------------------------------ cli
+
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="orch.py", description=__doc__.split("\n\n")[0])
@@ -4478,8 +5411,20 @@ def build_parser():
 UNLOCKED = {"env", "plan", "status", "stats", "lessons", "doctor", "dashboard", "usage"}
 
 
+def parse_args(argv=None):
+    """Older Pythons drop free text that follows an option (`lessons add --tag web "text"`): pick it up."""
+    ap = build_parser()
+    a, rest = ap.parse_known_args(argv)
+    field = next((f for f in ("text", "names") if getattr(a, f, None) == []), None)
+    if rest and (field is None or any(x.startswith("-") for x in rest)):
+        ap.error(f"unrecognized arguments: {' '.join(rest)}")
+    if rest:
+        setattr(a, field, rest)
+    return a
+
+
 def main(argv=None):
-    a = build_parser().parse_args(argv)
+    a = parse_args(argv)
     if a.cmd == "task" and a.action == "add" and not (a.title and a.agent):
         print("error: task add needs --title and --agent", file=sys.stderr)
         return 2
@@ -4488,10 +5433,25 @@ def main(argv=None):
             cmd_hook(None, a)
             return 0
         ctx = Ctx(a.project)
-        handler = {"doctor": cmd_doctor, "env": cmd_env, "init": cmd_init, "agent": cmd_agent, "team": cmd_team, "plan": cmd_plan,
-                   "run": cmd_run, "task": cmd_task, "status": cmd_status, "stats": cmd_stats,
-                   "lessons": cmd_lessons, "backlog": cmd_backlog,
-                   "dashboard": cmd_dashboard, "usage": cmd_usage, "git": cmd_git, "pr": cmd_pr, "deploy": cmd_deploy}[a.cmd]
+        handler = {
+            "doctor": cmd_doctor,
+            "env": cmd_env,
+            "init": cmd_init,
+            "agent": cmd_agent,
+            "team": cmd_team,
+            "plan": cmd_plan,
+            "run": cmd_run,
+            "task": cmd_task,
+            "status": cmd_status,
+            "stats": cmd_stats,
+            "lessons": cmd_lessons,
+            "backlog": cmd_backlog,
+            "dashboard": cmd_dashboard,
+            "usage": cmd_usage,
+            "git": cmd_git,
+            "pr": cmd_pr,
+            "deploy": cmd_deploy,
+        }[a.cmd]
         if a.cmd == "task" and a.action == "done":
             prepare_done(ctx, a)
         with contextlib.nullcontext() if a.cmd in UNLOCKED else locked(ctx.orch / ".lock"):

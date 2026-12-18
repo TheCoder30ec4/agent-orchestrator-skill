@@ -1,4 +1,5 @@
 """Tests for build_variants.py, install.py auto-update, name derivation, version sync."""
+
 import argparse
 import importlib.util
 import io
@@ -109,11 +110,14 @@ class AutoUpdateTests(unittest.TestCase):
         d = json.loads(self.s.read_text())
         self.assertEqual(d["theme"], "dark")
         self.assertEqual(d["extraKnownMarketplaces"]["other"], {"x": 1})
-        self.assertEqual(d["extraKnownMarketplaces"]["agent-orchestrator"],
-                         {"source": {"source": "github", "repo": "TheCoder30ec4/agent-orchestrator-skill"},
-                          "autoUpdate": True})
-        self.assertNotIn("agent-orchestrator", json.loads(self.s.with_name("settings.json.bak").read_text())
-                         .get("extraKnownMarketplaces", {}))
+        self.assertEqual(
+            d["extraKnownMarketplaces"]["agent-orchestrator"],
+            {"source": {"source": "github", "repo": "TheCoder30ec4/agent-orchestrator-skill"}, "autoUpdate": True},
+        )
+        self.assertNotIn(
+            "agent-orchestrator",
+            json.loads(self.s.with_name("settings.json.bak").read_text()).get("extraKnownMarketplaces", {}),
+        )
         self.assertIn("autoUpdate", out)
 
     def test_create_when_missing_and_project_scope(self):
@@ -183,8 +187,7 @@ class NameAndVersionTests(unittest.TestCase):
         self.assertEqual(v, orch.VERSION, "variants/everyday")
         m = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
         self.assertNotIn("version", m)
-        self.assertEqual([p["name"] for p in m["plugins"]],
-                         ["agent-orchestrator-dev", "agent-orchestrator-everyday"])
+        self.assertEqual([p["name"] for p in m["plugins"]], ["agent-orchestrator-dev", "agent-orchestrator-everyday"])
         for p in m["plugins"]:
             self.assertNotIn("version", p)
         self.assertIn(f"## [{orch.VERSION}]", (ROOT / "CHANGELOG.md").read_text())
