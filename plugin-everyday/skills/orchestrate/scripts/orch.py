@@ -48,7 +48,6 @@ def plugin_name():
 MARKER = "<!-- agent-orchestrator:generated"
 REPORT_KEYS = ["status", "task", "completed", "files_changed", "dependencies",
                "issues", "remaining", "validation"]
-TASK_STATES = ["pending", "in_progress", "done", "failed", "skipped"]
 
 KNOWN_TOOLS = {
     "Agent", "Task", "AskUserQuestion", "Bash", "BashOutput", "Edit", "EnterPlanMode",
@@ -2825,7 +2824,7 @@ def hook_subagent(ctx, p):
 
 
 # ============================================================ v2: git / PR / deploy
-# Contract: reference/v2-design.md.  All GitHub access goes through run_gh / run_git
+# Contract: docs/design/v2-design.md in the source repo.  All GitHub access goes through run_gh / run_git
 # (the single mock seam); nothing here touches the network in tests.
 
 OFF_MSG = ('git integration is off: add "git": {"enabled": true} to the plan or '

@@ -1,5 +1,10 @@
 __pycache__/
 *.pyc
-dist/
-.claude/orchestrator/runs/
 .DS_Store
+.venv/
+.ruff_cache/
+dist/
+
+# Local orchestrator state and design-tool records
+.claude/
+.hallmark/
