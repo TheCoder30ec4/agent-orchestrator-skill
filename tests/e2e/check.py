@@ -102,6 +102,32 @@ def run_complete():
         fail("unfinished tasks")
 
 
+def feature_hierarchy(n):
+    """T7: every feature was run by its own orchestrator, at the same time, and not by the main session."""
+    r = max(runs() or [fail("no run")], key=lambda r: r["created"])
+    feats = r.get("features") or {}
+    led = {s: f for s, f in feats.items() if f.get("lead")}
+    print({s: (f["status"], f["lead"], f["started"], f["finished"]) for s, f in feats.items()}, r.get("hierarchy"))
+    if r.get("hierarchy") != "nested" or len(led) < int(n):
+        fail(f"expected {n} features with an orchestrator")
+    if any(f["status"] != "done" for f in led.values()):
+        fail("a feature is not done")
+    if max(f["started"] for f in led.values()) >= min(f["finished"] for f in led.values()):
+        fail("the features did not run at the same time")
+    own = {k for k, t in r["tasks"].items() if t.get("feature") in led}
+    by_main = set()
+    for e in events():
+        if e.get("type") != "assistant" or e.get("parent_tool_use_id"):
+            continue
+        for c in (e.get("message") or {}).get("content") or []:
+            cmd = (c.get("input") or {}).get("command", "") if c.get("type") == "tool_use" else ""
+            by_main |= own & set(re.findall(r"\btask (?:start|done) (\S+)", cmd))
+    if by_main:
+        fail(f"the main session ran feature tasks itself: {sorted(by_main)}")
+    want = len(led) + len({t["agent"] for t in r["tasks"].values() if t.get("feature") in led})
+    hook_spawns_min(want)
+
+
 def no_redo():
     """T6: tasks done before the interruption were not started again afterwards."""
     logs = sorted(cwd.parent.glob(f"{name}.session*.jsonl"))

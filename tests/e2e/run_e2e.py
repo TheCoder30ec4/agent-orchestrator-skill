@@ -302,7 +302,7 @@ def scenario(name, sc, base):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("which", help="scenario id (T1..T6) or 'all'")
+    ap.add_argument("which", help="scenario id (T1..T7) or 'all'")
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--recheck", action="store_true", help="re-parse logs + re-run checks only")
     a = ap.parse_args()

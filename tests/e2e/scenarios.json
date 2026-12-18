@@ -84,5 +84,18 @@
       "{CHECK} exists '**/test*.py'"
     ],
     "authorize": true
+  },
+  "T7": {
+    "prompt": "/agent-orchestrator-dev:orchestrate Build a tiny text toolkit in plain Python (standard library only, no packaging) with two independent features. Feature `words`: words/count.py with count_words(text) and words/top.py with top_words(text, n); these are two separate areas, so use one agent for each. Feature `slugs`: slugs/slugify.py with slugify(text), one agent. Every module has its own unittest file next to it. Use features with feature orchestrators, and start both features at the same time. Keep the plan minimal: one size S task per module, one integration task for yourself, no judge, no docs, no contracts task, no git flow. This is a non-interactive run: I approve the plan and the team, so do not ask questions, proceed to the end and close the run.",
+    "budget": 5,
+    "timeout": 1500,
+    "init": true,
+    "authorize": true,
+    "checks": [
+      "{CHECK} feature_hierarchy 2",
+      "{CHECK} run_complete",
+      "{CHECK} exists 'plans/INDEX.md'",
+      "python3 -m unittest words/*test*.py slugs/*test*.py"
+    ]
   }
 }

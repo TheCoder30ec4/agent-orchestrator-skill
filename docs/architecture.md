@@ -189,7 +189,7 @@ There are three tiers.
 
 1. **Unit tests**, in `tests/test_*.py`. They need no network and no Claude. They cover the factory, validation, plans, state, hooks, packaging and the docs. Run them with `make test`.
 2. **Plugin validation:** `claude plugin validate plugin` and `claude plugin validate plugin-everyday`.
-3. **End-to-end tests**, in `tests/e2e/`. They run live acceptance scenarios T1 to T6 with the real `claude` CLI. They **cost real tokens** (they are budget-capped), and CI does not run them.
+3. **End-to-end tests**, in `tests/e2e/`. They run live acceptance scenarios T1 to T7 with the real `claude` CLI. They **cost real tokens** (they are budget-capped), and CI does not run them.
 
 ```bash
 make test                                           # unit tests
