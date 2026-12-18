@@ -22,15 +22,60 @@ AGENTS = [
     {"name": "guide", "extends": "docs", "owns": ["docs/**"]},
 ]
 OK = [f'"{sys.executable}" -c "pass"']
+FEATURES = [
+    {
+        "slug": "board",
+        "title": "Task board",
+        "goal": "People can add, move and finish tasks on one board.",
+        "scope": ["Task API", "Board view with three columns"],
+        "non_goals": ["Sign-in", "Sharing a board"],
+        "acceptance": ["A task moved on the board is still there after a reload"],
+        "verify": OK,
+        "risks": ["Two people may move the same task at once"],
+    },
+    {
+        "slug": "guide",
+        "title": "User guide",
+        "goal": "A new user can set up a board without help.",
+        "scope": ["Setup", "First board"],
+        "non_goals": ["API reference"],
+        "depends_on": ["board"],
+        "acceptance": ["Every step was followed once on a clean machine"],
+        "risks": ["Screens may still change"],
+    },
+]
 TASKS = [
-    {"id": "T1", "title": "Define the task schema", "agent": "schema", "size": "S"},
-    {"id": "T2", "title": "Build the task API", "agent": "api", "depends_on": ["T1"], "size": "M", "verify": OK},
-    {"id": "T3", "title": "Build the board view", "agent": "ui", "depends_on": ["T1"], "size": "M", "verify": OK},
-    {"id": "T4", "title": "Write the user guide", "agent": "guide", "depends_on": ["T2", "T3"], "size": "S"},
+    {"id": "T1", "title": "Define the task schema", "agent": "schema", "size": "S", "feature": "board"},
+    {
+        "id": "T2",
+        "title": "Build the task API",
+        "agent": "api",
+        "depends_on": ["T1"],
+        "size": "M",
+        "verify": OK,
+        "feature": "board",
+    },
+    {
+        "id": "T3",
+        "title": "Build the board view",
+        "agent": "ui",
+        "depends_on": ["T1"],
+        "size": "M",
+        "verify": OK,
+        "feature": "board",
+    },
+    {
+        "id": "T4",
+        "title": "Write the user guide",
+        "agent": "guide",
+        "depends_on": ["T2", "T3"],
+        "size": "S",
+        "feature": "guide",
+    },
     {"id": "T5", "title": "Integrate and test", "agent": "orchestrator", "depends_on": ["T4"], "size": "S"},
 ]
 REPORT = {"status": "done", "task": "T1", "completed": ["schema"], "files_changed": ["contracts/task.json"]}
-TOKENS = {"schema": 61_000, "api": 184_000, "ui": 142_000}
+TOKENS = {"schema": 61_000, "api": 184_000, "ui": 142_000, "board-lead": 48_000}
 
 
 def transcript(path, tokens, first=""):
@@ -60,7 +105,8 @@ def build(out):
         "seven_day": {"used_percentage": 21},
     }
     (home / "orchestrator" / "limits.json").write_text(json.dumps(limits))
-    plan = {"title": "Task board app", "team": {"agents": AGENTS}, "tasks": [{**t, "acceptance": ["x"]} for t in TASKS]}
+    tasks = [{**t, "acceptance": ["its checks pass"]} for t in TASKS]
+    plan = {"title": "Task board app", "team": {"agents": AGENTS}, "features": FEATURES, "tasks": tasks}
     orch("run", "init", "--from-plan", "-", "--id", "demo", stdin=json.dumps(plan))
     main = out / "session.jsonl"
     transcript(main, 230_000)
@@ -76,10 +122,19 @@ def build(out):
         target = {"file_path": str(project / path)}
         hook("pretool", agent_type=f"orch-demo-{agent}", tool_name="Edit", tool_input=target)
 
+    def update(name, now, *steps, done=()):
+        if steps:
+            orch("feature", "update", name, "--add", *steps)
+        orch("feature", "update", name, "--now", now, *(["--check", *map(str, done)] if done else []))
+
+    orch("feature", "start", "board")
     start("T1", "schema", "contracts/task.json")
     orch("task", "done", "T1", "--report", "-", stdin=json.dumps(REPORT))
     start("T2", "api", "api/routes.py")
     start("T3", "ui", "web/board.tsx")
+    update("T2", "Writing tests for moving a task", "Create the table", "Add the routes", "Test them", done=(1, 2))
+    update("T3", "Building the drag handle", "Draw three columns", "Move a task by drag and keyboard", done=(1,))
+    update("board", "Waiting for the API and the board view, then checking both")
     orch("backlog", "add", "Add keyboard shortcuts to the board")
     orch("usage")  # count the tokens now instead of showing the cached empty count
     orch("dashboard")
