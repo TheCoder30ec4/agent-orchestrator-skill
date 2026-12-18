@@ -8,6 +8,7 @@ How the plugin works inside, and how to extend it.
 - [Agent generation](#agent-generation)
 - [How agents communicate](#how-agents-communicate)
 - [State](#state)
+- [Features and the hierarchy](#features-and-the-hierarchy)
 - [Safety guards](#safety-guards)
 - [Layout](#layout)
 - [Extending](#extending)
@@ -128,6 +129,17 @@ Agents do not talk to each other directly. The orchestrator is the hub.
 - Lessons are stored in `~/.claude/orchestrator/lessons.jsonl`.
 - Native task tools: if your model has `TaskCreate`/`TaskList`, you can mirror tasks there. `orch.py` stays the persistent source of truth.
 
+## Features and the hierarchy
+
+For a plan with `features`, `run init` creates one feature orchestrator per feature (`<slug>-lead`, from the `feature-lead` seed role) and makes it the parent of that feature's agents. The main session starts and closes features, the feature orchestrators run the task loop for their own feature, and agents do one task each.
+
+- `run.json` stays the only source of truth. It holds `features`, `feature_order`, `hierarchy` (`nested` or `flat`) and, per task, `feature`, `steps`, `claim` and `now`. Older runs without these keys still work.
+- `plans/<slug>.md` and `plans/INDEX.md` are written from `run.json` after every command that changes it. They are never parsed back. Each starts with a marker comment holding the run id, and a file without that marker is never replaced. A failed write is logged in `hook_errors.log`.
+- A hook limits what feature orchestrators and agents may run: orchestrators only the `task` and `feature update` commands of their own feature; agents only `feature update` on their own tasks; nobody but the main session runs `feature start|done` or `run` actions. Agents cannot edit plan files by hand. The hook works without the repo flow, through `bash -c`, and for fallback agents (found by the `<agent-definition>` header).
+- Flat mode (nesting depth below 2) creates no orchestrators: the main session runs the features.
+
+The full contract is in [design/feature-plans.md](design/feature-plans.md).
+
 ## Safety guards
 
 - **No false "done".** `task done` runs each task's `verify` commands. It refuses if one fails, if the task was never started, or if the report does not say done.
@@ -177,7 +189,7 @@ There are three tiers.
 
 1. **Unit tests**, in `tests/test_*.py`. They need no network and no Claude. They cover the factory, validation, plans, state, hooks, packaging and the docs. Run them with `make test`.
 2. **Plugin validation:** `claude plugin validate plugin` and `claude plugin validate plugin-everyday`.
-3. **End-to-end tests**, in `tests/e2e/`. They run live acceptance scenarios T1 to T6 with the real `claude` CLI. They **cost real tokens** (they are budget-capped), and CI does not run them.
+3. **End-to-end tests**, in `tests/e2e/`. They run live acceptance scenarios T1 to T7 with the real `claude` CLI. They **cost real tokens** (they are budget-capped), and CI does not run them.
 
 ```bash
 make test                                           # unit tests

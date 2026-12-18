@@ -21,7 +21,7 @@ You describe a task. Claude sizes the work and designs the **smallest effective 
 
 There is no fixed team. A CSV script gets zero or one helper. A full-stack app gets an architect plus API, UI, schema, DevOps and QA agents. A research report gets researchers, a fact-checker and a writer. When no seed role fits, Claude invents a new specialization.
 
-![The live dashboard for one run: session limit, deadline and progress at the top, the running agents in the middle, and the task plan below. The data is invented.](docs/assets/dashboard.png)
+![The live dashboard for one run: deadline, progress, session limit and tokens at the top, then one feature with its orchestrator, its three agents, one of them opened to show its current work, and the feature's plan. The data is invented.](docs/assets/dashboard.png)
 
 *The live dashboard (made from invented data).*
 
@@ -110,6 +110,22 @@ Final report  (orch.py status --full → report.md, run close)
 
 The orchestrator is the main session, not a separate agent. Only the main session can talk to you and approve plans. Agents do not talk to each other. They report to the orchestrator. See [architecture](docs/architecture.md) for the details.
 
+## Features and the hierarchy
+
+For work with several separate deliverables, the plan is split into features, each with a goal, acceptance criteria and its own agents. One feature orchestrator runs and checks each feature, so the main session stays lean.
+
+```
+you
+└── main orchestrator          the only one that talks to you
+    ├── login-lead             feature orchestrator: runs and checks one feature
+    │   ├── login-api          agents: one task each
+    │   └── login-ui
+    └── reports-lead
+        └── reports-api
+```
+
+Each feature gets a generated plan in `plans/<slug>.md`, plus `plans/INDEX.md`, and a section in the dashboard. If nesting is switched off, the main orchestrator runs the features itself (flat mode). Small work still gets no team. See [usage](docs/usage.md#features-and-feature-orchestrators).
+
 ## What stops a run going wrong
 
 - **No false "done".** `task done` runs each task's `verify` commands. It refuses if one fails, if the task was never started, or if the report does not say done.
@@ -124,7 +140,7 @@ These are guards, not guarantees. A weak `verify` command still passes weak work
 
 | Page | What is in it |
 |---|---|
-| [Usage](docs/usage.md) | Install options and auto-update, the CLI, Plan Mode, authorizing spawns, the dashboard, VS Code, Desktop, claude.ai |
+| [Usage](docs/usage.md) | Install options and auto-update, the CLI, Plan Mode, authorizing spawns, features, the dashboard, VS Code, Desktop, claude.ai |
 | [Configuration](docs/configuration.md) | Global and project config, custom roles, limits and budgets |
 | [GitHub flow](docs/github-flow.md) | Repo setup, PR loop, deploy, agent commit identity, Pokemon names, avatars |
 | [Architecture](docs/architecture.md) | Agent generation, communication, state, repo layout, extending, testing |

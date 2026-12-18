@@ -3,16 +3,26 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.8.0] - not released yet
 
 ### Added
+- Features: a plan may declare `features` (goal, scope, non_goals, depends_on, acceptance, verify, risks), and tasks name their `feature`. A feature can have many agents.
+- Feature orchestrators: `run init` creates one `<slug>-lead` agent per feature (new `feature-lead` role). It runs and checks its feature. The main orchestrator starts every ready feature with `feature start`, launches all their orchestrators in one message, and closes each with `feature done`.
+- `feature start|update|done|list` commands. Agents record steps and what they are doing with `feature update`. `feature done` runs the feature's `verify` commands.
+- Generated plan files `plans/<slug>.md` and `plans/INDEX.md` in the project root, rewritten after every change. Agents may not edit them, and a file this tool did not generate is never replaced.
+- Config `feature_plans` (dev plugin true, everyday plugin false): a plan without `features` gets one derived feature and plan file per writing agent, with no orchestrator.
+- Flat mode: when `max_depth` or `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` is below 2, no feature orchestrators are created and the main orchestrator runs the features itself.
+- Guards: feature orchestrators may run only their own feature's tasks and start only its agents; agents only `feature update` on their own tasks.
+- The dashboard has a section per feature: the feature, its agents (click one to see what it is working on) and its plan.
 - For contributors: a Makefile (`make check` runs everything CI runs), lint and format settings, CI on Python 3.8 and 3.14, a code of conduct, a pull request template and `scripts/demo_dashboard.py`.
 
 ### Changed
+- With declared features, `task start` refuses while `max_parallel` agents are already working.
 - The README is shorter; the details moved to `docs/`. The repo flow design document is no longer shipped in the dev plugin.
 
 ### Fixed
 - Free text after an option (`lessons add --tag web "text"`) was rejected on older Python versions such as 3.8.
+- The CLI examples in the docs failed in zsh, the default shell on macOS.
 
 ## [2.7.0] - 2026-11-29
 

@@ -4,6 +4,7 @@
 - [Project setup](#project-setup)
 - [Custom roles](#custom-roles)
 - [Limits and budgets](#limits-and-budgets)
+- [Feature plans](#feature-plans)
 
 ## Config files
 
@@ -28,6 +29,8 @@ The defaults:
 ```
 
 `defaults.json` has more keys than this, including the `git` settings described in the [GitHub repo flow](github-flow.md). Read that file for the full list.
+
+`feature_plans` (default `true` in the dev plugin, `false` in the everyday plugin) is also in `defaults.json`: see [Feature plans](#feature-plans).
 
 Global files:
 
@@ -95,3 +98,14 @@ Every subagent has its own context window. Set `maxTurns` and `effort` per agent
 | Core protection | hook asks before any edit to the orchestrator's own files |
 | Permissions | `bypassPermissions` agents are blocked by default; destructive or external actions need your approval |
 | Isolation | `isolation: "worktree"` for risky tasks in git repos |
+
+## Feature plans
+
+| Setting | Default | Effect |
+|---|---|---|
+| `feature_plans` | `true` (dev), `false` (everyday) | For a plan **without** `features`, derive one feature per writing agent that has a task. Each gets a plan file in `plans/` and one warning, and no feature orchestrator |
+| `max_depth` | `2` | Below 2 the run is flat: no feature orchestrators |
+| `max_parallel` | `5` | With declared features, `task start` refuses while this many agents are working |
+| `max_agents` | `12` | Agents plus feature orchestrators must fit |
+
+The environment variable `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, when set to a number below 2, also makes a run flat. A plan with declared `features` always gets plan files, whatever `feature_plans` says. Plan files live in `plans/` in the project root, not under `.claude/`. They are generated: never edit them by hand.

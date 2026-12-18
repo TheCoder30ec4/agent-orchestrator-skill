@@ -1,4 +1,5 @@
 {
+  "feature_plans": true,
   "max_agents": 12,
   "max_parallel": 5,
   "max_depth": 2,

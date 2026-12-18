@@ -39,6 +39,22 @@ Reference files (read when needed):
 7. **Never modify the orchestration system** (this skill, its scripts and config, user settings) without explicit user approval. A hook enforces this.
 8. Respect the limits in config: `max_agents`, `max_parallel`, `max_depth`, `max_retries`. Shown by `ORCH env`.
 
+## Hierarchy: main orchestrator, feature orchestrators, agents
+```
+user
+└── main orchestrator          you, the main session
+    ├── <feature>-lead         feature orchestrator: runs and checks one feature
+    │   ├── agent              one task at a time, in the files it owns
+    │   └── agent
+    └── <feature>-lead
+```
+- **You (main orchestrator)** are the only one who talks to the user. You plan, start and close features, own shared config, merges and integration, and take every problem that a feature orchestrator cannot solve.
+- **A feature orchestrator** runs one feature: it starts that feature's tasks, launches its agents, checks each result against the acceptance criteria by running things, and ends with one ORCH_REPORT. It never writes code, never talks to the user, never touches another feature's tasks, and may not run `task add`, `feature start|done` or any `run` command. It reports `blocked` when retries run out, a decision is needed or another feature must change.
+- **An agent** does one task in the files it owns and updates its own steps with `feature update`. It runs no `task` command.
+- Problems go up one level: agent to its feature orchestrator, feature orchestrator to you, you to the user. A hook enforces the command limits.
+
+Runs without declared `features` work as before, with you running the waves.
+
 ## Manager, models, skills and budget
 **You are the manager and should run on Opus.** If your model is not Opus, say so once and suggest `/model opus` (the `model: opus` frontmatter only covers a turn started by typing the slash command). The manager's context is the most expensive one, so keep it lean: delegate the reading of diffs to a judge, and read verdicts, not files.
 
@@ -123,6 +139,7 @@ Run this after Phase 1 and before Phase 4. Skip it entirely when no repo is give
 - Decide the **contracts**: API schema, data models, module and file layout. Usually the first task (architect or you) writes them to files such as `contracts/` that all other agents read.
 - Break the work into tasks. Each task gets one owner agent, explicit inputs, outputs, `depends_on` and `acceptance` criteria.
 - Give every code task `verify` commands that fail when the work is wrong (tests, build, a smoke script). "File exists" is not a check. The commands must run unattended and finish within 10 minutes. List them in the plan: approving the plan approves running them.
+- **Split the work into features** when it has two or more separate deliverables (login, reports, billing). Each feature has a `slug`, `title`, `goal`, `scope`, `non_goals`, `depends_on`, `acceptance`, `verify` and `risks` (schema in protocol.md). Give each task a `feature`. A feature can have **many agents**, one per separate area (api, ui, tests), but a writing agent (one with `owns`) belongs to one feature only. Tasks may depend on another feature's task only if the feature declares `depends_on`. Small work gets no features and no team.
 - Find the parallel opportunities: frontend and backend after the contract, docs alongside implementation, QA test design alongside build, research sub-questions in parallel.
 - Add a final **integration** task owned by `orchestrator`: run everything together and check the acceptance criteria.
 
@@ -137,7 +154,7 @@ Each spec must state:
 - Its model and skills: see **Manager, models, skills and budget**. A task's `model` overrides its agent's. Avoid `inherit`: it follows the Opus manager.
 - A `judge` agent (`extends: judge`, read-only) whenever the team writes code.
 - `maxTurns` when a task could run away: it is the only hard limit on an agent's spend.
-- `parent`: only for **real** nested delegation, where that agent itself spawns sub-agents. Allowed only if nesting depth is available, and capped by `max_depth`. `group` is a visual label only. Prefer a flat team: the orchestrator delegates directly.
+- `parent`: only for **real** nested delegation, where that agent itself spawns sub-agents. Allowed only if nesting depth is available, and capped by `max_depth`. `group` is a visual label only. Do not set `parent` for feature orchestrators: `run init` creates one `<slug>-lead` per declared feature and parents the feature's agents to it. Each one counts against `max_agents`.
 
 Keep names short and kebab-case (`api`, `ui`, `schema`). They become `orch-<run>-<name>`.
 
@@ -145,15 +162,15 @@ Keep names short and kebab-case (`api`, `ui`, `schema`). They become `orch-<run>
 Present a plan containing:
 1. Objectives and assumptions.
 2. Architecture and contracts.
-3. The team tree (`ORCH plan --check` prints it) with each agent's responsibility.
-4. Task table: id, title, owner, model, size, priority, dependencies, acceptance.
+3. The features (goal, acceptance, dependencies) and the team tree (`ORCH plan --check` prints it) with each agent's responsibility.
+4. Task table: id, feature, title, owner, model, size, priority, dependencies, acceptance.
 5. Waves, critical path and the schedule from `plan --check` (due times, what will not fit).
 6. Validation strategy.
 7. A machine-readable block:
 
 ````markdown
 ```json orch-plan
-{"title": "...", "team": {"agents": [ {agent spec}, ... ]}, "tasks": [ {task}, ... ]}
+{"title": "...", "team": {"agents": [ {agent spec}, ... ]}, "features": [ {feature}, ... ], "tasks": [ {task}, ... ]}
 ```
 ````
 
@@ -168,7 +185,9 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
 
 ## Phase 5: Execute
 0. Fix or tell the user about anything `run init` prints as `preflight:` (`ORCH doctor` repeats the check).
-1. `ORCH run init --from-plan <plan file>`. This validates the plan, writes the native agent files into `.claude/agents/`, registers them, creates persistent state and prints each agent's `subagent_type`. Then run `ORCH dashboard --open` and give the user the file path: it is their live view (`ORCH usage` prints the same numbers).
+1. `ORCH run init --from-plan <plan file>`. This validates the plan, writes the native agent files into `.claude/agents/`, registers them, creates persistent state, writes the plan files `plans/<slug>.md` and `plans/INDEX.md` (generated: never edit them, use `feature update`) and prints each agent's `subagent_type`. Then run `ORCH dashboard --open` and give the user the file path: it is their live view (`ORCH usage` prints the same numbers).
+**With declared features** (run `ORCH feature list` to see them), go to **Execute with features** below instead of step 2, and use steps 3 to 7 as they apply. Without features, or in flat mode, continue here.
+
 2. For each wave, in order, until every task is done:
    - Run `ORCH task start <id>` for every task in the wave. It refuses tasks that are already done, blocked, or over the retry limit. (v2: it also records the task's branch.)
    - **Launch all of the wave's agents in a single message** (several Agent tool calls) so they run in parallel. Use `subagent_type: "<orch-run-name>"` and pass the `model` that `task start` printed (retries escalate it). Start each Agent call's `description` with the `agent label` it printed (for example `Machamp: build the API`) so the user can see who is working. Each prompt follows the delegation template in protocol.md: task id, context, contract paths, exact acceptance criteria, ownership reminder, and "end with ORCH_REPORT".
@@ -194,6 +213,19 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
    - Still mirror state into `ORCH task` so the run can be reported and resumed.
    - Otherwise, use subagents as described above.
 7. The user watches the dashboard: after each wave write **one line** in chat (done, next, anything cut or failed). Do not paste status tables.
+
+## Execute with features (hierarchy mode)
+Each feature orchestrator runs the same task loop as step 2 above, for its own feature only. You run the loop over features.
+1. For every feature whose dependencies are closed, run `ORCH feature start <slug>`. It prints the orchestrator's `subagent_type`, `model`, agent label and a ready delegation message. It refuses while a dependency is not closed.
+2. **Launch all ready feature orchestrators in one message** (several Agent calls), each with the printed `subagent_type`, `model`, label and delegation message. Add the `due by` times and contract paths. Each orchestrator then starts its tasks and launches its agents in parallel. `task start` refuses when `max_parallel` agents are already working: the orchestrator waits and retries.
+3. Wait for the reports. For each one: read the ORCH_REPORT, check the acceptance criteria yourself (or with the `judge`), then run `ORCH feature done <slug>`. It refuses while a task can still be done or a feature `verify` command fails. Treat a refusal as a failure: send the orchestrator the reason. A feature closes as `done`, or `partial` when tasks were cut or failed for good.
+4. Start the features that became ready (step 1) and repeat until all are closed. Then run the tasks that belong to no feature (integration) with the normal wave loop.
+5. Shared config, merges and integration stay with you. Route a cross-feature change to the owning feature, not around it. If a feature orchestrator reports `blocked`, decide, or ask the user.
+6. If a feature orchestrator cannot start (agent type not found), use `general-purpose` as in step 4 of Phase 5.
+
+**Flat mode.** If `max_depth` is below 2, or `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` is below 2, a subagent cannot start agents, so no feature orchestrators are created. `run init`, `feature start`, `status` and `doctor` say why. Tell the user once that this run is flat. Then you run the features yourself: `feature start` for each ready feature (it lists the tasks), and the normal wave loop (step 2 above). Plan files and the dashboard still work.
+
+**The dashboard** has a section per feature: the feature on top, its agents in the middle (click an agent to see what it is working on) and its plan at the bottom. Tell the user to watch it; do not copy it into chat.
 
 ## PR loop (v2, per task, only when `git.enabled`)
 Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge` are denied by the Bash guard; use only these commands.

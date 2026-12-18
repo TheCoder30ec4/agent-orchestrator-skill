@@ -18,16 +18,16 @@ Requires `git` and `gh` 2.40.0 or newer, logged in (`gh auth login`). Admin righ
 4. **Deploy:** merging triggers the generated workflow, which waits for your approval in GitHub. The orchestrator never approves or triggers a deploy, and it never sees a secret. You run `gh secret set` yourself (see `plugin/skills/orchestrate/reference/deploy.md`).
 
 ```bash
-ORCH="python3 plugin/skills/orchestrate/scripts/orch.py"
-$ORCH git detect                                  # read-only, always available
-$ORCH git plan                                    # dry run
-$ORCH deploy plan --answers answers.json          # print only
-$ORCH pr status --all
+orch() { python3 plugin/skills/orchestrate/scripts/orch.py "$@"; }
+orch git detect                                  # read-only, always available
+orch git plan                                    # dry run
+orch deploy plan --answers answers.json          # print only
+orch pr status --all
 ```
 
 ## Agent commit identity
 
-Each agent commits as `<Pokemon> <agent> agent` (for example `Pikachu reviewer agent`). The email is your own, plus-addressed (`you+api@example.com`, from `git config user.email`). Mail stays deliverable and each agent is a distinct author. Run `$ORCH git identity [AGENT]` to see the name, email and `commit_flags`. `task start` prints them too, and the orchestrator passes them to each agent. Commits use conventional messages plus an `Orch-Task` trailer and no Claude co-author trailer.
+Each agent commits as `<Pokemon> <agent> agent` (for example `Pikachu reviewer agent`). The email is your own, plus-addressed (`you+api@example.com`, from `git config user.email`). Mail stays deliverable and each agent is a distinct author. Run `orch git identity [AGENT]` to see the name, email and `commit_flags`. `task start` prints them too, and the orchestrator passes them to each agent. Commits use conventional messages plus an `Orch-Task` trailer and no Claude co-author trailer.
 
 GitHub links a commit to an account by email. Plus addresses are not linked unless you add them to your account, so the commit shows the agent's name with a default avatar. For an agent to have its own avatar, set `git.agent_emails` to an address of a separate account (for example a bot account). With `git.agent_email_mode: "same"`, every agent appears as your own account. Squash merges keep agent credit through `Co-authored-by` trailers. `merge_method: rebase` keeps the authors on main. Set `git.agent_identity: false` to switch this off.
 

@@ -6,6 +6,7 @@ How to run the plugin from each Claude Code surface. For install steps, see the 
 - [Command line](#command-line)
 - [Plan Mode](#plan-mode)
 - [Authorizing agent spawning](#authorizing-agent-spawning)
+- [Features and feature orchestrators](#features-and-feature-orchestrators)
 - [Live dashboard](#live-dashboard)
 - [The orch.py command](#the-orchpy-command)
 - [VS Code](#vs-code)
@@ -97,9 +98,41 @@ The line it adds is visible, editable and removable:
 
 The plugin never grants itself this permission. Without the line, outside Plan Mode, the skill shows the team and asks before spawning.
 
+## Features and feature orchestrators
+
+For work with several separate deliverables, the plan is split into features, for example `login` and `reports`. Each feature has a goal, scope, what it does not cover, what it depends on, acceptance criteria, `verify` commands and risks. Every task names its feature. A feature can have many agents, one per separate area.
+
+```
+you
+└── main orchestrator            the only one that talks to you
+    ├── login-lead               feature orchestrator: runs and checks one feature
+    │   ├── login-api            agents: one task each
+    │   └── login-ui
+    └── reports-lead
+        └── reports-api
+```
+
+The main orchestrator starts every ready feature with `feature start`, launches all their orchestrators in one message, checks each report and closes the feature with `feature done`. Then it starts the features that became ready. Shared config, merges and integration stay with it. Problems go up one level. Small work still gets no team.
+
+Useful commands:
+
+```bash
+orch() { python3 plugin/skills/orchestrate/scripts/orch.py "$@"; }
+orch feature list                 # slug, status, progress, orchestrator, agents
+orch feature start login          # main only: prints how to launch the orchestrator
+orch feature update T1 --add "write the route" --now "writing the route"   # an agent's own steps
+orch feature done login           # main only: runs the feature's verify commands
+```
+
+**Plan files.** The run writes `plans/<slug>.md` for each feature and `plans/INDEX.md` in your project root, and keeps them current. They are generated: do not edit them by hand (a hook denies agents; your edits are overwritten). Commit them if you want a record of the plan, or add `plans/` to `.gitignore` if you do not. A file in `plans/` that this tool did not generate is never overwritten: `run init` refuses and asks for another slug.
+
+**Flat mode.** A subagent can only start agents when nesting depth is 2 or more. If `max_depth` is below 2, or the environment variable `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` is below 2, no feature orchestrators are created. The main orchestrator runs the features itself with the normal wave loop, and says so. Plan files and the dashboard still work.
+
+A plan without `features` works as before. With the dev plugin, config `feature_plans` (true) also gives every writing agent a plan file, without an orchestrator. See [configuration](configuration.md#feature-plans).
+
 ## Live dashboard
 
-Each run writes `.claude/orchestrator/dashboard.html`. It shows the session limit, deadline, progress, tokens, what is running, the plan, the backlog and problems. Open it once and it refreshes itself.
+Each run writes `.claude/orchestrator/dashboard.html`. It shows the session limit, deadline, progress, tokens, what is running, the plan, the backlog and problems. For a run with features it has a section per feature: the feature on top, its agents in the middle (click an agent to see what it is working on) and its plan at the bottom. Open it once and it refreshes itself.
 
 ```bash
 python3 plugin/skills/orchestrate/scripts/orch.py dashboard --open
@@ -115,15 +148,15 @@ To see the page without running agents, see [working on the dashboard](../CONTRI
 The bookkeeping CLI is useful on its own as well:
 
 ```bash
-ORCH="python3 plugin/skills/orchestrate/scripts/orch.py"
-$ORCH env                          # capability report for this environment
-$ORCH plan --check plan.md --mermaid
-$ORCH status --full                # execution report (also written to report.md)
-$ORCH agent validate --all         # lint every agent file, including hand-written ones
-$ORCH stats                        # roles that fail repeatedly, vague definitions
+orch() { python3 plugin/skills/orchestrate/scripts/orch.py "$@"; }
+orch env                          # capability report for this environment
+orch plan --check plan.md --mermaid
+orch status --full                # execution report (also written to report.md)
+orch agent validate --all         # lint every agent file, including hand-written ones
+orch stats                        # roles that fail repeatedly, vague definitions
 ```
 
-Run `$ORCH --help` for the full list of commands.
+Run `orch --help` for the full list of commands.
 
 Example `status` output:
 
