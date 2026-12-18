@@ -834,7 +834,8 @@ class TeamGuards(Team):
             return "https://github.com/o/r/pull/7\n"
 
         self.fake.gh_on("pr create", create)
-        self.patch(lambda r: r["tasks"]["I12"].update(branch="orch/team/i12"))
+        # the lead has closed the task by the time the main session opens the pull request
+        self.patch(lambda r: r["tasks"]["I12"].update(branch="orch/team/i12", status="done"))
         code, out, err = self.cli("pr", "open", "I12", "--summary", "s")
         self.assertEqual(code, 0, err + out)
         self.assertTrue(bodies[0].startswith("Fixes #12\n"), bodies[0][:40])

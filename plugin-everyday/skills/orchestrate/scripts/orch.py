@@ -5942,7 +5942,7 @@ def cmd_pr_open(ctx, a):
     run, cfg, repo = v2_prep(ctx, a, True)
     tid = a.task
     t = need_task(run, tid)
-    if t["status"] != "in_progress":
+    if t["status"] != "in_progress" and not (t.get("issue") and t["status"] == "done"):  # the lead closed it already
         raise OrchError(f"{tid} is {t['status']}; pr open needs in_progress")
     if t.get("issue") and not qa_pass(t):
         raise OrchError(f"{tid}: pr open needs a QA pass for this attempt (`issues verdict`)")
