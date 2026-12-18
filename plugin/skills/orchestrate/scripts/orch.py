@@ -2820,13 +2820,13 @@ def cmd_feature(ctx, a):
         t = run["tasks"][a.name]
         if t["status"] != "in_progress":
             raise OrchError(f"{a.name} is {t['status']}, not in progress: only a running task can be updated")
-        steps = t.setdefault("steps", [])
+        steps = (t.get("steps") or []) + [{"text": cut(x), "done": False} for x in a.add or []]
         bad = [n for n in a.check or [] if not 1 <= n <= len(steps)]
         if bad:
             raise OrchError(f"{a.name} has {len(steps)} step(s): no step {', '.join(map(str, bad))}")
         for n in a.check or []:
             steps[n - 1]["done"] = True
-        steps += [{"text": cut(x), "done": False} for x in a.add or []]
+        t["steps"] = steps
         target = t
     elif a.name in feats:
         if a.check or a.add or a.status == "done":

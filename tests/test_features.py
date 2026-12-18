@@ -321,6 +321,12 @@ class Update(F):
         t = self.run_json()["tasks"]["T1"]
         self.assertEqual((t["claim"], t["now"], len(t["steps"])), (None, None, 0))
 
+    def test_a_step_can_be_added_and_ticked_in_one_call(self):
+        self.start()
+        rc, out, err = self.cli("feature", "update", "T1", "--add", "a", "b", "--check", "2")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([s["done"] for s in self.run_json()["tasks"]["T1"]["steps"]], [False, True])
+
     def test_text_cut_at_200(self):
         self.start()
         self.cli("feature", "update", "T1", "--now", "x" * 300, "--add", "y" * 300)
