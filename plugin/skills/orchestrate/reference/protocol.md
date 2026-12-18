@@ -141,6 +141,9 @@ Enforced by the PreToolUse hook for agents of a run with declared features, also
 | Caller | May run | Denied |
 |---|---|---|
 | feature orchestrator | `task start\|done\|fail\|retry\|skip` and `feature update` in its own feature; `backlog add`; read-only commands | the same on another feature's tasks; `task add`, `feature start\|done`, every `run` action except `list` |
+| community-lead | `issues list\|take\|show`, `task` actions on `I*` tasks, starting its contributors and QA agents | `issues verdict`, `backlog publish`, `pr ...` |
+| contributor | `issues show` of its own task, `feature update` of its own task | `issues list\|take\|verdict` |
+| QA agent | `issues show`, `issues verdict` (not on a task it worked on) | editing files |
 | agent | `feature update` on its own tasks; read-only commands; its `pr` rights | every `task` action, `feature start\|done`, updates of other tasks or features, every `run` action except `list` |
 
 A feature orchestrator may start only its own feature's agents: by their generated type, or as `general-purpose` with a prompt that contains the full output of `agent prompt NAME`. A summary is refused, because the hook could not tell who that agent is.
@@ -240,7 +243,12 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |
 | `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle |
 | `run extend [--hours H] [--left PCT]` | new deadline; restores cut tasks (asks the user) |
-| `backlog add "text"` / `backlog list` | findings left for later |
+| `backlog add "text" [--context T] [--acceptance A ...] [--start T] [--label L ...]` / `backlog list` | findings left for later; the details go into the issue when published |
+| `backlog publish [--only ID ...] [--yes]` | without `--yes` prints each issue and changes nothing; with it creates them on GitHub (asks the user; denied to subagents) |
+| `issues list [--json]` | open issues labelled `agent-ok`, each "ready" or the reason it is refused |
+| `issues take NUMBER --agent A --owns GLOB ... [--left PCT]` | check again, check budget and limits, add task `I<NUMBER>` |
+| `issues show I<n>` | the saved issue text, marked as untrusted |
+| `issues verdict I<n> --verdict pass\|fail --as NAME --body-file F` | QA only: record the check, evidence required |
 | `team create --spec FILE [--run ID]` | add agents to a run mid-flight |
 | `agent create --spec FILE [--scope run\|project\|user] [--force]` | single or batch agent creation |
 | `agent validate [NAME\|PATH...] [--all]` | validate any agent file (generated or hand-written) |
@@ -299,3 +307,9 @@ Deploy answers file (`deploy plan --answers`):
 Roles added for v2: `reviewer` (read-only; verdict only through `pr review`), `security-gate`, `release-engineer`, `repo-architect`, `main-guardian`.
 
 Bash guard (when `git.enabled`): denies force-push, pushes to base, raw `gh pr merge`, `--admin`, status or deployment-approval API calls, and (for subagents) `pr merge`, any `--apply`, self-review and opening another agent's PR. It asks before secret, variable, workflow-run, repo-edit and settings API changes. It is a seatbelt; the real enforcement is the GitHub ruleset and environment reviewers.
+
+## Issues block and the contributor team (2.9.0)
+
+Optional plan block, off by default: `"issues": {"enabled": true, "max_per_run": 3, "verify": ["make check"]}`. `verify` is required when enabled and approving the plan approves running it. `run init` then adds the feature `community` and the agents `community-lead`, `contributor-1..n` and `qa-1..n` (n = min(2, max_per_run)); they count towards `max_agents`. A plan may not declare these names. In flat mode there is no `community-lead`. The everyday plugin refuses an `issues` block.
+
+Flow: `issues take` adds task `I<n>`; the contributor fixes it in its own worktree; QA records a verdict; `task done` needs a `pass` newer than the last `task start`; after a second `fail` the task is skipped and goes back to the backlog. `pr open I<n>` needs a QA pass and asks the user; `pr merge` always refuses for issue tasks. `--owns` may not cover `.github/**`, `.claude/**` or the whole repo. Details: [contributor-team design](https://github.com/TheCoder30ec4/agent-orchestrator-skill/blob/main/docs/design/contributor-team.md).

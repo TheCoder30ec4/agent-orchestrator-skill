@@ -206,3 +206,5 @@ The e2e tests only count evidence from the stream-json transcript and the files 
 - scenario commands
 
 Run them only for changes to the skill workflow or hooks. See [CONTRIBUTING](../CONTRIBUTING.md#running-tests).
+
+With an `issues` block in the plan, a `community` feature adds a lead, contributors and QA agents that fix approved GitHub issues after the planned work. See [the contract](design/contributor-team.md).

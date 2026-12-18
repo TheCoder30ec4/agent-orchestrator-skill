@@ -20,3 +20,8 @@ Before you open an issue, see [CONTRIBUTING](../CONTRIBUTING.md#before-opening-a
 | A command is denied for a feature orchestrator or agent | The guard works as designed: orchestrators run only their own feature's `task` commands, agents only `feature update` on their own tasks. Send the request up to the main orchestrator. |
 | `N agents are already working (max_parallel …)` | Wait for one to finish, then run `task start` again. |
 | Auto-update does not run | See [auto-update](usage.md#auto-update). |
+| `issues take` refuses: "label agent-ok is not on it now", "the label was removed" | The issue is not approved. Add the label on GitHub. |
+| `issues take` refuses: "title renamed after the label" or an edit time | The issue was edited after approval. Read it, then remove and add the label again. |
+| `issues take` refuses: "missing data", "timeline cut short", "unreadable ..." | GitHub did not return everything needed, so it is refused. Check `gh auth status` and try again. |
+| `issues take` refuses because planned work is open, or the budget or `max_per_run` is reached | The team starts only after planned work is closed and only with time and tokens left. Pass `--left` if usage is unknown. |
+| `issues take` refuses `--owns` | It may not cover `.github/**`, `.claude/**` or the whole repo, and may not use `./`, `..`, `{}`, `~` or a backslash. |

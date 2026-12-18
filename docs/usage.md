@@ -187,3 +187,17 @@ The VS Code extension shares `~/.claude/settings.json`, plugins, skills and hook
   - Run state lives only in the sandbox.
   - To build the ZIP, run `python3 install.py zip`, then upload `dist/orchestrate-skill.zip` under Customize > Skills.
 - Run `orch.py env` to see the live capability table and fallbacks. `plugin/skills/orchestrate/reference/environments.md` has the full matrix.
+
+## Approved issues and the contributor team
+
+Optional. It is off unless the approved plan has an `issues` block. It is not offered in the everyday plugin. It has not been used in live runs yet, so review everything it produces.
+
+**Approve an issue.** Add the label `agent-ok` to an open issue on GitHub. If the title or body is edited after the label was added, the approval is cancelled until the issue is labelled again. Comments are never read.
+
+**Turn the team on.** Put `"issues": {"enabled": true, "max_per_run": 3, "verify": ["your check command"]}` in the plan. `verify` is required. Approving the plan approves running those commands. The team starts only after all planned work is done, and only if time and token budget are left. See [configuration](configuration.md#contributor-team).
+
+**What you will be asked.** To open each pull request (`pr open`, one per issue, starting with `Fixes #N`), and to publish backlog items as issues (`backlog publish`, a dry list first, then your yes). You merge on GitHub yourself: the tool never merges these.
+
+**Limits.** At most `max_per_run` issues per run, two fix and check rounds each, and no changes to `.github`, `.claude` or `.git`. Contributors have no web tools and cannot run `gh`, `curl`, `ssh` or `git push`.
+
+The guards stop accidents and simple attacks, not a determined one. Issue text is written by strangers, so your review of each PR is the real protection.
