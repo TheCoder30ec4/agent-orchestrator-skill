@@ -1,4 +1,5 @@
 """Unit tests for orch.py (stdlib unittest).  Run: python3 -m unittest discover tests"""
+
 import io
 import json
 import os
@@ -17,19 +18,25 @@ import orch  # noqa: E402
 
 TEAM = [
     {"name": "architect", "extends": "architect", "owns": ["contracts/**"]},
-    {"name": "api", "extends": "backend", "owns": ["backend/**"], "depends_on": ["architect"],
-     "group": "Backend"},
+    {"name": "api", "extends": "backend", "owns": ["backend/**"], "depends_on": ["architect"], "group": "Backend"},
     {"name": "ui", "extends": "frontend", "owns": ["frontend/**"], "depends_on": ["architect"]},
 ]
 TASKS = [
     {"id": "T1", "title": "Contracts", "agent": "architect", "acceptance": ["valid"]},
     {"id": "T2", "title": "API", "agent": "api", "depends_on": ["T1"], "acceptance": ["tests"], "verify": ["echo ok"]},
     {"id": "T3", "title": "UI", "agent": "ui", "depends_on": ["T1"], "acceptance": ["build"], "verify": ["echo ok"]},
-    {"id": "T4", "title": "Integrate", "agent": "orchestrator", "depends_on": ["T2", "T3"],
-     "acceptance": ["e2e"]},
+    {"id": "T4", "title": "Integrate", "agent": "orchestrator", "depends_on": ["T2", "T3"], "acceptance": ["e2e"]},
 ]
-REPORT = {"status": "done", "task": "T1", "completed": ["c"], "files_changed": ["contracts/a.yaml"],
-          "dependencies": [], "issues": [], "remaining": [], "validation": []}
+REPORT = {
+    "status": "done",
+    "task": "T1",
+    "completed": ["c"],
+    "files_changed": ["contracts/a.yaml"],
+    "dependencies": [],
+    "issues": [],
+    "remaining": [],
+    "validation": [],
+}
 
 
 class Base(unittest.TestCase):
@@ -39,8 +46,11 @@ class Base(unittest.TestCase):
         self.cfg = Path(self.tmp.name) / "cfg"
         self.proj.mkdir()
         self.cfg.mkdir()
-        self.env = {"ORCH_PROJECT_DIR": str(self.proj), "CLAUDE_CONFIG_DIR": str(self.cfg),
-                    "ORCH_NO_USAGE": "1"}  # never call the real `claude` from tests
+        self.env = {
+            "ORCH_PROJECT_DIR": str(self.proj),
+            "CLAUDE_CONFIG_DIR": str(self.cfg),
+            "ORCH_NO_USAGE": "1",
+        }  # never call the real `claude` from tests
         self._old = {k: os.environ.get(k) for k in self.env}
         os.environ.update(self.env)
 
@@ -66,8 +76,11 @@ class Base(unittest.TestCase):
 
     def plan_file(self, team=TEAM, tasks=TASKS):
         p = self.proj / "plan.md"
-        p.write_text("# Plan\n\n```json orch-plan\n" +
-                     json.dumps({"title": "Demo", "team": {"agents": team}, "tasks": tasks}) + "\n```\n")
+        p.write_text(
+            "# Plan\n\n```json orch-plan\n"
+            + json.dumps({"title": "Demo", "team": {"agents": team}, "tasks": tasks})
+            + "\n```\n"
+        )
         return str(p)
 
     def init_run(self, **kw):
@@ -78,8 +91,10 @@ class Base(unittest.TestCase):
 
 class FrontmatterTests(Base):
     def test_parse_existing_style_agent(self):
-        text = ('---\nname: tester\ndescription: "Line one.\\nLine two with \\"quotes\\""\n'
-                'model: haiku\ncolor: blue\ntools:\n  - Read\n  - Bash\nnotes: >\n  folded\n  text\n---\nBody')
+        text = (
+            '---\nname: tester\ndescription: "Line one.\\nLine two with \\"quotes\\""\n'
+            "model: haiku\ncolor: blue\ntools:\n  - Read\n  - Bash\nnotes: >\n  folded\n  text\n---\nBody"
+        )
         fm, body = orch.parse_frontmatter(text)
         self.assertEqual(fm["description"], 'Line one.\nLine two with "quotes"')
         self.assertEqual(fm["tools"], ["Read", "Bash"])
@@ -99,8 +114,15 @@ class FrontmatterTests(Base):
 
     def test_validate_frontmatter_errors(self):
         errs, warns = orch.validate_frontmatter(
-            {"name": "bad name", "model": "gpt-4", "permissionMode": "bypassPermissions",
-             "tools": "Read, Wrte", "effort": "huge", "maxTurns": 0})
+            {
+                "name": "bad name",
+                "model": "gpt-4",
+                "permissionMode": "bypassPermissions",
+                "tools": "Read, Wrte",
+                "effort": "huge",
+                "maxTurns": 0,
+            }
+        )
         joined = " ".join(errs)
         for needle in ("invalid name", "model", "bypassPermissions", "effort", "maxTurns", "description"):
             self.assertIn(needle, joined)
@@ -108,8 +130,12 @@ class FrontmatterTests(Base):
 
     def test_mcp_and_scoped_tools_ok(self):
         errs, warns = orch.validate_frontmatter(
-            {"name": "ok", "description": "a sufficiently long description of the agent",
-             "tools": "mcp__github__search, Bash(npm test *), Agent(worker)"})
+            {
+                "name": "ok",
+                "description": "a sufficiently long description of the agent",
+                "tools": "mcp__github__search, Bash(npm test *), Agent(worker)",
+            }
+        )
         self.assertEqual(errs, [])
         self.assertEqual(warns, [])
 
@@ -148,10 +174,21 @@ class FactoryTests(Base):
         self.assertIn("reviewer", json.loads((self.cfg / "orchestrator" / "registry.json").read_text())["agents"])
 
     def test_invalid_spec_writes_nothing(self):
-        specs = json.dumps({"agents": [
-            {"name": "good", "extends": "generalist"},
-            {"name": "bad", "description": "x", "objective": "y", "responsibilities": [],
-             "outputs": ["o"], "validation": ["v"]}]})
+        specs = json.dumps(
+            {
+                "agents": [
+                    {"name": "good", "extends": "generalist"},
+                    {
+                        "name": "bad",
+                        "description": "x",
+                        "objective": "y",
+                        "responsibilities": [],
+                        "outputs": ["o"],
+                        "validation": ["v"],
+                    },
+                ]
+            }
+        )
         rc, _, err = self.cli("agent", "create", "--scope", "project", "--spec", "-", stdin=specs)
         self.assertEqual(rc, 1)
         self.assertIn("responsibilities", err)
@@ -160,27 +197,43 @@ class FactoryTests(Base):
     def test_unknown_role_and_owns_conflict(self):
         with self.assertRaises(orch.OrchError):
             orch.resolve_spec(orch.Ctx(), {"name": "x", "extends": "nope"})
-        e, _ = orch.validate_spec(dict(orch.resolve_spec(orch.Ctx(), {"name": "x", "extends": "generalist"}),
-                                       owns=["a/**"], must_not_modify=["a/**"]), {})
+        e, _ = orch.validate_spec(
+            dict(
+                orch.resolve_spec(orch.Ctx(), {"name": "x", "extends": "generalist"}),
+                owns=["a/**"],
+                must_not_modify=["a/**"],
+            ),
+            {},
+        )
         self.assertTrue(any("both contain" in x for x in e))
 
     def test_vague_lint(self):
-        _, w = orch.validate_spec({"name": "v", "description": "Helps with various things",
-                                   "objective": "do stuff", "responsibilities": ["etc"],
-                                   "outputs": ["o"], "validation": ["v"]}, {})
+        _, w = orch.validate_spec(
+            {
+                "name": "v",
+                "description": "Helps with various things",
+                "objective": "do stuff",
+                "responsibilities": ["etc"],
+                "outputs": ["o"],
+                "validation": ["v"],
+            },
+            {},
+        )
         self.assertTrue(any("vague" in x for x in w))
 
     def test_parent_adds_agent_tool_and_depth_limit(self):
         ctx = orch.Ctx()
-        specs = [{"name": "lead", "extends": "backend"},
-                 {"name": "worker", "extends": "backend", "parent": "lead"}]
+        specs = [{"name": "lead", "extends": "backend"}, {"name": "worker", "extends": "backend", "parent": "lead"}]
         created, _, names = orch.create_agents(ctx, specs, "run", "r1")
         lead = (self.proj / ".claude" / "agents" / "orch-r1-lead.md").read_text()
         fm, body = orch.parse_frontmatter(lead)
         self.assertIn("Agent", orch.tool_list(fm["tools"]))
         self.assertIn("orch-r1-worker", body)
-        deep = [{"name": "a", "extends": "backend"}, {"name": "b", "extends": "backend", "parent": "a"},
-                {"name": "c", "extends": "backend", "parent": "b"}]
+        deep = [
+            {"name": "a", "extends": "backend"},
+            {"name": "b", "extends": "backend", "parent": "a"},
+            {"name": "c", "extends": "backend", "parent": "b"},
+        ]
         with self.assertRaises(orch.OrchError) as cm:
             orch.create_agents(ctx, deep, "run", "r2")
         self.assertIn("max_depth", str(cm.exception))
@@ -205,8 +258,10 @@ class PlanTests(Base):
         self.assertEqual(an["critical_path"][-1], "T4")
 
     def test_cycle_unknown_dup(self):
-        cyc = [{"id": "A", "title": "a", "agent": "api", "depends_on": ["B"]},
-               {"id": "B", "title": "b", "agent": "api", "depends_on": ["A"]}]
+        cyc = [
+            {"id": "A", "title": "a", "agent": "api", "depends_on": ["B"]},
+            {"id": "B", "title": "b", "agent": "api", "depends_on": ["A"]},
+        ]
         self.assertTrue(any("cycle" in e for e in self.analyze(cyc)["errors"]))
         unk = [{"id": "A", "title": "a", "agent": "ghost", "depends_on": ["Z"]}]
         errs = self.analyze(unk)["errors"]
@@ -216,8 +271,10 @@ class PlanTests(Base):
         self.assertTrue(any("duplicate" in e for e in self.analyze(dup)["errors"]))
 
     def test_parallel_ownership_conflict(self):
-        tasks = [{"id": "A", "title": "a", "agent": "api"},
-                 {"id": "B", "title": "b", "agent": "ui", "owns": ["backend/models/**"]}]
+        tasks = [
+            {"id": "A", "title": "a", "agent": "api"},
+            {"id": "B", "title": "b", "agent": "ui", "owns": ["backend/models/**"]},
+        ]
         self.assertTrue(any("parallel" in e for e in self.analyze(tasks)["errors"]))
         tasks[1]["depends_on"] = ["A"]  # serializing resolves it
         self.assertEqual(self.analyze(tasks)["errors"], [])
@@ -249,8 +306,9 @@ class RunTests(Base):
         self.assertIn('subagent_type "orch-demo-api"', out)
         self.assertEqual(self.cli("task", "start", "T2")[0], 1)  # deps not done
         self.assertEqual(self.cli("task", "start", "T1")[0], 0)
-        rc, out, _ = self.cli("task", "done", "T1", "--report", "-",
-                              stdin="text\n```ORCH_REPORT\n" + json.dumps(REPORT) + "\n```\n")
+        rc, out, _ = self.cli(
+            "task", "done", "T1", "--report", "-", stdin="text\n```ORCH_REPORT\n" + json.dumps(REPORT) + "\n```\n"
+        )
         self.assertEqual(rc, 0)
         self.assertIn("ready now: T2, T3", out)
         rc, _, err = self.cli("task", "start", "T1")  # never re-run done work
@@ -264,8 +322,13 @@ class RunTests(Base):
         self.assertEqual(st["tasks"]["T2"], "in_progress")
         self.assertEqual(st["tasks"]["T3"], "ready")
         # session hook announces the unfinished run
-        res = subprocess.run([sys.executable, str(SCRIPT), "hook", "session"], input="{}",
-                             capture_output=True, text=True, env={**os.environ, **self.env})
+        res = subprocess.run(
+            [sys.executable, str(SCRIPT), "hook", "session"],
+            input="{}",
+            capture_output=True,
+            text=True,
+            env={**os.environ, **self.env},
+        )
         self.assertIn("T2", json.loads(res.stdout)["hookSpecificOutput"]["additionalContext"])
         rc, out, _ = self.cli("run", "close", "--status", "aborted")
         self.assertEqual(rc, 0)
@@ -295,8 +358,22 @@ class RunTests(Base):
     def test_task_add_rejects_duplicates(self):
         self.init_run()
         self.assertEqual(self.cli("task", "add", "T9", "--title", "contracts", "--agent", "api")[0], 1)
-        self.assertEqual(self.cli("task", "add", "T9", "--title", "Fix UI mismatch", "--agent", "ui",
-                                  "--depends-on", "T3", "--blocker", "ui calls a missing field")[0], 0)
+        self.assertEqual(
+            self.cli(
+                "task",
+                "add",
+                "T9",
+                "--title",
+                "Fix UI mismatch",
+                "--agent",
+                "ui",
+                "--depends-on",
+                "T3",
+                "--blocker",
+                "ui calls a missing field",
+            )[0],
+            0,
+        )
 
     def test_second_active_run_blocked(self):
         self.init_run()
@@ -325,9 +402,13 @@ class RunTests(Base):
 
 class HookTests(Base):
     def hook(self, event, payload, extra_env=None):
-        res = subprocess.run([sys.executable, str(SCRIPT), "hook", event], input=json.dumps(payload),
-                             capture_output=True, text=True,
-                             env={**os.environ, **self.env, **(extra_env or {})})
+        res = subprocess.run(
+            [sys.executable, str(SCRIPT), "hook", event],
+            input=json.dumps(payload),
+            capture_output=True,
+            text=True,
+            env={**os.environ, **self.env, **(extra_env or {})},
+        )
         self.assertEqual(res.returncode, 0, res.stderr)
         return json.loads(res.stdout)["hookSpecificOutput"] if res.stdout.strip() else None
 
@@ -335,10 +416,14 @@ class HookTests(Base):
         out = self.hook("prompt", {"permission_mode": "plan", "prompt": "build a SaaS"})
         self.assertIn("orchestrate", out["additionalContext"])
         self.assertIsNone(self.hook("prompt", {"permission_mode": "default", "prompt": "fix typo"}))
-        nudge = self.hook("prompt", {"permission_mode": "default",
-                                     "prompt": "Build a task app with auth, a database, a React UI and Docker"})
+        nudge = self.hook(
+            "prompt",
+            {"permission_mode": "default", "prompt": "Build a task app with auth, a database, a React UI and Docker"},
+        )
         self.assertIn("sizing step", nudge["additionalContext"])
-        self.assertIsNone(self.hook("prompt", {"permission_mode": "default", "prompt": "/help me build an app with many parts now"}))
+        self.assertIsNone(
+            self.hook("prompt", {"permission_mode": "default", "prompt": "/help me build an app with many parts now"})
+        )
         self.assertIsNone(self.hook("prompt", {"permission_mode": "plan", "prompt": "x [no-orchestrate]"}))
 
     def test_ownership_enforcement(self):
@@ -350,15 +435,22 @@ class HookTests(Base):
         abs_ok = str(self.proj / "backend" / "y.py")
         self.assertIsNone(self.hook("pretool", dict(base, tool_input={"file_path": abs_ok})))
         scratch = Path(self.tmp.name) / "scratch"
-        self.assertIsNone(self.hook("pretool", dict(base, scratchpad_dir=str(scratch),
-                                                    tool_input={"file_path": str(scratch / "t.txt")})))
+        self.assertIsNone(
+            self.hook(
+                "pretool", dict(base, scratchpad_dir=str(scratch), tool_input={"file_path": str(scratch / "t.txt")})
+            )
+        )
         outside = self.hook("pretool", dict(base, tool_input={"file_path": str(Path(self.tmp.name) / "x")}))
         self.assertEqual(outside["permissionDecision"], "deny")
         # main session and foreign agents are not restricted
-        self.assertIsNone(self.hook("pretool", {"tool_name": "Write", "cwd": str(self.proj),
-                                                "tool_input": {"file_path": "frontend/x.js"}}))
-        self.assertIsNone(self.hook("pretool", dict(base, agent_type="Explore",
-                                                    tool_input={"file_path": "frontend/x.js"})))
+        self.assertIsNone(
+            self.hook(
+                "pretool", {"tool_name": "Write", "cwd": str(self.proj), "tool_input": {"file_path": "frontend/x.js"}}
+            )
+        )
+        self.assertIsNone(
+            self.hook("pretool", dict(base, agent_type="Explore", tool_input={"file_path": "frontend/x.js"}))
+        )
         events = (self.proj / ".claude/orchestrator/runs/demo/events.jsonl").read_text()
         self.assertIn("ownership_denied", events)
 
@@ -366,10 +458,16 @@ class HookTests(Base):
         self.init_run()
         tdir = Path(self.tmp.name) / "transcripts" / "sess"
         (tdir / "subagents").mkdir(parents=True)
-        (tdir / "subagents" / "agent-abc.jsonl").write_text(json.dumps(
-            {"message": {"content": '<agent-definition name="orch-demo-ui">...'}}) + "\n")
-        base = {"tool_name": "Write", "agent_type": "general-purpose", "agent_id": "abc",
-                "transcript_path": str(tdir) + ".jsonl", "cwd": str(self.proj)}
+        (tdir / "subagents" / "agent-abc.jsonl").write_text(
+            json.dumps({"message": {"content": '<agent-definition name="orch-demo-ui">...'}}) + "\n"
+        )
+        base = {
+            "tool_name": "Write",
+            "agent_type": "general-purpose",
+            "agent_id": "abc",
+            "transcript_path": str(tdir) + ".jsonl",
+            "cwd": str(self.proj),
+        }
         deny = self.hook("pretool", dict(base, tool_input={"file_path": "backend/x.py"}))
         self.assertEqual(deny["permissionDecision"], "deny")
         self.assertIsNone(self.hook("pretool", dict(base, tool_input={"file_path": "frontend/x.js"})))
@@ -378,28 +476,33 @@ class HookTests(Base):
 
     def test_core_protection(self):
         target = SCRIPT.parent.parent / "SKILL.md"
-        out = self.hook("pretool", {"tool_name": "Edit", "cwd": str(self.proj),
-                                    "tool_input": {"file_path": str(target)}})
+        out = self.hook(
+            "pretool", {"tool_name": "Edit", "cwd": str(self.proj), "tool_input": {"file_path": str(target)}}
+        )
         self.assertEqual(out["permissionDecision"], "ask")
 
     def test_subagent_logging(self):
         self.init_run()
-        self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": "a1",
-                               "agent_type": "orch-demo-api"})
-        self.hook("subagent", {"hook_event_name": "SubagentStop", "agent_id": "a1",
-                               "agent_type": "orch-demo-api"})
+        self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": "a1", "agent_type": "orch-demo-api"})
+        self.hook("subagent", {"hook_event_name": "SubagentStop", "agent_id": "a1", "agent_type": "orch-demo-api"})
         rc, out, _ = self.cli("status")
         self.assertIn("1 started, 1 finished", out)
 
     def test_hooks_never_crash(self):
-        res = subprocess.run([sys.executable, str(SCRIPT), "hook", "pretool"], input="not json",
-                             capture_output=True, text=True, env={**os.environ, **self.env})
+        res = subprocess.run(
+            [sys.executable, str(SCRIPT), "hook", "pretool"],
+            input="not json",
+            capture_output=True,
+            text=True,
+            env={**os.environ, **self.env},
+        )
         self.assertEqual(res.returncode, 0)
         (self.proj / ".claude/orchestrator").mkdir(parents=True)
         (self.proj / ".claude/orchestrator/active").write_text("ghost\n")
         self.assertIsNone(self.hook("session", {}))
-        self.assertIsNone(self.hook("pretool", {"tool_name": "Write", "agent_type": "x",
-                                                "tool_input": {"file_path": "a"}}))
+        self.assertIsNone(
+            self.hook("pretool", {"tool_name": "Write", "agent_type": "x", "tool_input": {"file_path": "a"}})
+        )
 
 
 class EnvTests(Base):
@@ -438,6 +541,7 @@ class PackagingTests(unittest.TestCase):
         self.assertLess(len(fm["description"]), 1536)
         self.assertLess(len(text.splitlines()), 500)
 
+
 class RoutingAndBudgetTests(Base):
     def sized(self, *sizes_models):
         tasks = [dict(t) for t in TASKS]
@@ -446,13 +550,20 @@ class RoutingAndBudgetTests(Base):
         return tasks
 
     def limits(self, used, ts=None, resets_in=3600):
-        orch.write_json(self.cfg / "orchestrator" / "limits.json", {
-            "ts": ts or time.time(),
-            "five_hour": {"used_percentage": used, "resets_at": int(time.time()) + resets_in}})
+        orch.write_json(
+            self.cfg / "orchestrator" / "limits.json",
+            {
+                "ts": ts or time.time(),
+                "five_hour": {"used_percentage": used, "resets_at": int(time.time()) + resets_in},
+            },
+        )
 
     def test_statusline_records_limits(self):
-        payload = {"cwd": str(self.proj), "model": {"display_name": "Opus"},
-                   "rate_limits": {"five_hour": {"used_percentage": 42.4, "resets_at": 4102444800}}}
+        payload = {
+            "cwd": str(self.proj),
+            "model": {"display_name": "Opus"},
+            "rate_limits": {"five_hour": {"used_percentage": 42.4, "resets_at": 4102444800}},
+        }
         rc, out, _ = self.cli("hook", "statusline", stdin=json.dumps(payload))
         self.assertEqual(rc, 0)
         self.assertIn("5h 42% used", out)
@@ -460,8 +571,9 @@ class RoutingAndBudgetTests(Base):
         self.assertEqual(saved["five_hour"]["used_percentage"], 42.4)
 
     def test_plan_rejects_oversized_and_bad_fields(self):
-        orch.write_json(self.proj / ".claude" / "orchestrator" / "config.json",
-                        {"budget": {"size_pct": {"S": 3, "M": 8, "L": 90}}})
+        orch.write_json(
+            self.proj / ".claude" / "orchestrator" / "config.json", {"budget": {"size_pct": {"S": 3, "M": 8, "L": 90}}}
+        )
         rc, out, _ = self.cli("plan", "--check", self.plan_file(tasks=self.sized(("L", "opus"))))
         self.assertEqual(rc, 1)
         self.assertIn("split it", out)
@@ -508,8 +620,9 @@ class RoutingAndBudgetTests(Base):
         self.limits(10, ts=time.time() - 5)
         self.cli("task", "start", "T1")
         w = json.loads((self.cfg / "orchestrator" / "limits.json").read_text())["five_hour"]
-        orch.write_json(self.cfg / "orchestrator" / "limits.json",
-                        {"ts": time.time() + 1, "five_hour": dict(w, used_percentage=14)})
+        orch.write_json(
+            self.cfg / "orchestrator" / "limits.json", {"ts": time.time() + 1, "five_hour": dict(w, used_percentage=14)}
+        )
         self.cli("task", "done", "T1", "--report", "-", stdin=json.dumps(REPORT))
         hist = json.loads((self.cfg / "orchestrator" / "cost_history.json").read_text())
         self.assertEqual(hist, {"haiku:M": [4.0]})
@@ -519,13 +632,14 @@ class RoutingAndBudgetTests(Base):
         self.assertIn("Backend Engineer · Machamp", out)
         self.assertIn("agent label: Alakazam", self.cli("task", "start", "T1")[1])
         self.assertIn("Machamp · orch-demo-api", self.cli("status")[1])
-        orch.write_json(self.proj / ".claude" / "orchestrator" / "config.json",
-                        {"git": {"agent_identity": False}})
+        orch.write_json(self.proj / ".claude" / "orchestrator" / "config.json", {"git": {"agent_identity": False}})
         self.assertNotIn("Machamp", self.cli("status")[1])
 
     def test_skills_list_and_discipline_in_agent_file(self):
-        team = [dict(TEAM[1], depends_on=[], skills=["ponytail:ponytail", "hallmark"]),
-                {"name": "judge", "extends": "judge"}]
+        team = [
+            dict(TEAM[1], depends_on=[], skills=["ponytail:ponytail", "hallmark"]),
+            {"name": "judge", "extends": "judge"},
+        ]
         tasks = [{"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"], "verify": ["echo ok"]}]
         self.init_run(team=team, tasks=tasks)
         agents = self.proj / ".claude" / "agents"
@@ -562,6 +676,7 @@ def CP(out="", rc=0, err=""):
 
 class Fake:
     """First-match-wins handlers keyed by substring of the joined argv; records every call."""
+
     def __init__(self):
         self.gh_calls, self.git_calls, self.gh_h, self.git_h = [], [], [], []
         self.git_on("rev-parse --is-inside-work-tree", "true\n")
@@ -647,7 +762,8 @@ class ConfigAndCompatTests(Base):
     def test_config_merges_git_one_level_deep(self):
         (self.proj / ".claude/orchestrator").mkdir(parents=True)
         (self.proj / ".claude/orchestrator/config.json").write_text(
-            json.dumps({"git": {"enabled": True, "merge_method": "rebase"}, "max_agents": 3}))
+            json.dumps({"git": {"enabled": True, "merge_method": "rebase"}, "max_agents": 3})
+        )
         cfg = orch.Ctx().cfg
         self.assertEqual(cfg["max_agents"], 3)
         self.assertTrue(cfg["git"]["enabled"])
@@ -675,8 +791,13 @@ class ConfigAndCompatTests(Base):
 
     def test_v2_commands_refuse_when_off(self):
         self.init_run()
-        for args in (("git", "plan"), ("git", "health"), ("pr", "status", "T1"),
-                     ("pr", "open", "T1"), ("deploy", "plan", "--answers", "-")):
+        for args in (
+            ("git", "plan"),
+            ("git", "health"),
+            ("pr", "status", "T1"),
+            ("pr", "open", "T1"),
+            ("deploy", "plan", "--answers", "-"),
+        ):
             code, out, err = self.cli(*args, stdin="{}")
             self.assertEqual((code, out), (1, ""), args)
             self.assertIn("git integration is off", err)
@@ -689,8 +810,12 @@ class ConfigAndCompatTests(Base):
         self.assertEqual(o.getvalue(), "")
 
     def test_plan_check_git_validation(self):
-        bad = {"title": "x", "team": {"agents": TEAM}, "tasks": TASKS, "git": {"enabled": True, "bogus": 1,
-                                                                            "merge_method": "nope"}}
+        bad = {
+            "title": "x",
+            "team": {"agents": TEAM},
+            "tasks": TASKS,
+            "git": {"enabled": True, "bogus": 1, "merge_method": "nope"},
+        }
         p = self.proj / "bad.json"
         p.write_text(json.dumps(bad))
         rc, out, err = self.cli("plan", "--check", str(p))
@@ -710,7 +835,8 @@ class ConfigAndCompatTests(Base):
         self.init_run()
         (self.proj / ".claude/orchestrator").mkdir(parents=True, exist_ok=True)
         (self.proj / ".claude/orchestrator/config.json").write_text(
-            json.dumps({"git": {"enabled": True, "deploy_requires_approval": False}}))
+            json.dumps({"git": {"enabled": True, "deploy_requires_approval": False}})
+        )
         code, out, err = self.cli("git", "health")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("git.deploy_requires_approval cannot be disabled", err)
@@ -739,13 +865,28 @@ class DetectTests(V2Base):
         f.git_on("rev-list --count", "120\n")
         f.git_on("ls-files", "\n".join(f"f{i}" for i in range(40)) + "\n")
         f.git_on("branch -r", "  origin/main\n  origin/HEAD -> origin/main\n  origin/x\n")
-        f.gh_on("repo view", json.dumps({"nameWithOwner": "o/r", "defaultBranchRef": {"name": "trunk"},
-                                          "visibility": "PUBLIC", "isEmpty": False, "viewerPermission": "ADMIN",
-                                          "deleteBranchOnMerge": False, "squashMergeAllowed": True,
-                                          "mergeCommitAllowed": True, "rebaseMergeAllowed": True, **kw}))
+        f.gh_on(
+            "repo view",
+            json.dumps(
+                {
+                    "nameWithOwner": "o/r",
+                    "defaultBranchRef": {"name": "trunk"},
+                    "visibility": "PUBLIC",
+                    "isEmpty": False,
+                    "viewerPermission": "ADMIN",
+                    "deleteBranchOnMerge": False,
+                    "squashMergeAllowed": True,
+                    "mergeCommitAllowed": True,
+                    "rebaseMergeAllowed": True,
+                    **kw,
+                }
+            ),
+        )
         f.gh_on("api repos/o/r", json.dumps({"security_and_analysis": {"secret_scanning": {"status": "enabled"}}}))
-        f.gh_on("api repos/o/r/rulesets", json.dumps([{"id": 1, "name": "main", "target": "branch",
-                                                        "enforcement": "active", "extra": 1}]))
+        f.gh_on(
+            "api repos/o/r/rulesets",
+            json.dumps([{"id": 1, "name": "main", "target": "branch", "enforcement": "active", "extra": 1}]),
+        )
         f.gh_on("branches/trunk/protection", orch.OrchError("gh api: Not Found (HTTP 404)"))
         f.gh_on("pr list", json.dumps([{"number": 1}, {"number": 2}]))
 
@@ -755,8 +896,9 @@ class DetectTests(V2Base):
         self.assertEqual((d["repo"], d["mode"], d["base_branch"]), ("o/r", "brownfield", "trunk"))
         self.assertEqual(d["signals"]["open_prs"], 2)
         self.assertEqual(d["signals"]["branches"], 2)
-        self.assertEqual(d["protection"]["rulesets"], [{"id": 1, "name": "main", "target": "branch",
-                                                         "enforcement": "active"}])
+        self.assertEqual(
+            d["protection"]["rulesets"], [{"id": 1, "name": "main", "target": "branch", "enforcement": "active"}]
+        )
         self.assertFalse(d["protection"]["branch_protection"])
         self.assertEqual(d["security"]["secret_scanning"], "enabled")
         self.assertEqual(d["visibility"], "public")
@@ -855,12 +997,15 @@ class GitPlanTests(DetectTests):
         self.assertTrue(all(f["action"] == "create" and not f["written"] for f in out["files"]))
         ids = [c["id"] for c in out["commands"]]
         self.assertEqual(ids, ["merge-settings", "security", "dependabot-alerts", "ruleset"])
-        self.assertEqual(out["commands"][-1]["argv"],
-                         ["gh", "api", "-X", "POST", "repos/o/r/rulesets", "--input", "-"])
+        self.assertEqual(out["commands"][-1]["argv"], ["gh", "api", "-X", "POST", "repos/o/r/rulesets", "--input", "-"])
         rs = out["ruleset"]
         self.assertEqual(rs["conditions"]["ref_name"]["include"], ["~DEFAULT_BRANCH"])
-        checks = [c["context"] for r in rs["rules"] if r["type"] == "required_status_checks"
-                  for c in r["parameters"]["required_status_checks"]]
+        checks = [
+            c["context"]
+            for r in rs["rules"]
+            if r["type"] == "required_status_checks"
+            for c in r["parameters"]["required_status_checks"]
+        ]
         self.assertEqual(checks, ["ci", "codeql", "orch/review"])
         self.assertFalse([c for c in self.fake.gh_argvs() if " -X " in c])  # dry: no writes
         self.assertFalse((self.proj / ".github").exists())
@@ -873,11 +1018,13 @@ class GitPlanTests(DetectTests):
 
     def test_apply_runs_pending_in_order_and_stops_on_failure(self):
         self.prime()
-        out = self.j("git", "plan", "--apply", "--yes", "--var", "TEST_CMD=t", "--var", "INSTALL_CMD=i",
-                     "--var", "BUILD_CMD=b")
+        out = self.j(
+            "git", "plan", "--apply", "--yes", "--var", "TEST_CMD=t", "--var", "INSTALL_CMD=i", "--var", "BUILD_CMD=b"
+        )
         self.assertTrue(out["applied"])
-        self.assertEqual([r["id"] for r in out["results"]],
-                         ["merge-settings", "security", "dependabot-alerts", "ruleset"])
+        self.assertEqual(
+            [r["id"] for r in out["results"]], ["merge-settings", "security", "dependabot-alerts", "ruleset"]
+        )
         ruleset_call = [c for c in self.fake.gh_calls if "rulesets" in " ".join(c[0]) and "POST" in c[0]][0]
         self.assertEqual(json.loads(ruleset_call[1])["name"], "orch-main")
         self.assertFalse((self.proj / ".github").exists())  # apply never writes files
@@ -921,8 +1068,10 @@ class GitPlanTests(DetectTests):
         self.prime()
         self.fake.git_on("rev-list --count", "50\n")
         self.fake.git_on("ls-files", "\n".join(f"f{i}" for i in range(10)))
-        self.fake.gh_on("api repos/o/r/rulesets", json.dumps([{"id": 9, "name": "company", "target": "branch",
-                                                                "enforcement": "active"}]))
+        self.fake.gh_on(
+            "api repos/o/r/rulesets",
+            json.dumps([{"id": 9, "name": "company", "target": "branch", "enforcement": "active"}]),
+        )
         out = self.j("git", "plan")
         rc = [c for c in out["commands"] if c["id"] == "ruleset"][0]
         self.assertEqual(rc["status"], "skipped")
@@ -933,8 +1082,12 @@ class GitPlanTests(DetectTests):
         out = self.j("git", "plan")
         self.assertNotIn(".github/workflows/codeql.yml", [f["path"] for f in out["files"]])
         self.assertTrue(any("Advanced Security" in w for w in out["warnings"]))
-        checks = [c["context"] for r in out["ruleset"]["rules"] if r["type"] == "required_status_checks"
-                  for c in r["parameters"]["required_status_checks"]]
+        checks = [
+            c["context"]
+            for r in out["ruleset"]["rules"]
+            if r["type"] == "required_status_checks"
+            for c in r["parameters"]["required_status_checks"]
+        ]
         self.assertEqual(checks, ["ci", "orch/review"])
 
     def test_empty_remote_bootstrap(self):
@@ -962,14 +1115,41 @@ class GitPlanTests(DetectTests):
 
 class HealthTests(V2Base):
     def prime(self, failing=True):
-        self.fake.gh_on("run list", json.dumps([
-            {"workflowName": "ci", "status": "completed", "conclusion": "failure" if failing else "success",
-             "headSha": "abc", "url": "u1"},
-            {"workflowName": "ci", "status": "completed", "conclusion": "success", "headSha": "old", "url": "u0"}]))
-        self.fake.gh_on("code-scanning", json.dumps([
-            {"number": 42, "html_url": "u2", "rule": {"id": "js/sqli", "security_severity_level": "high"},
-             "most_recent_instance": {"location": {"path": "api/db.js"}}},
-            {"number": 43, "rule": {"id": "x", "security_severity_level": "low"}}]))
+        self.fake.gh_on(
+            "run list",
+            json.dumps(
+                [
+                    {
+                        "workflowName": "ci",
+                        "status": "completed",
+                        "conclusion": "failure" if failing else "success",
+                        "headSha": "abc",
+                        "url": "u1",
+                    },
+                    {
+                        "workflowName": "ci",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "headSha": "old",
+                        "url": "u0",
+                    },
+                ]
+            ),
+        )
+        self.fake.gh_on(
+            "code-scanning",
+            json.dumps(
+                [
+                    {
+                        "number": 42,
+                        "html_url": "u2",
+                        "rule": {"id": "js/sqli", "security_severity_level": "high"},
+                        "most_recent_instance": {"location": {"path": "api/db.js"}},
+                    },
+                    {"number": 43, "rule": {"id": "x", "security_severity_level": "low"}},
+                ]
+            ),
+        )
         self.fake.gh_on("dependabot", orch.OrchError("gh api: Not Found (HTTP 404)"))
         self.fake.gh_on("secret-scanning", "[]")
 
@@ -1026,12 +1206,26 @@ class PrBase(V2Base):
 
     def set_view(self, head=HEAD, checks=None, files=("backend/a.py",), **kw):
         if checks is None:
-            checks = [{"name": "ci", "conclusion": "SUCCESS"}, {"name": "codeql", "conclusion": "SUCCESS"},
-                      {"context": "orch/review", "state": "SUCCESS"}]
-        view = {"number": 12, "url": "u", "state": "OPEN", "isDraft": False, "headRefOid": head,
-                "baseRefName": "main", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
-                "statusCheckRollup": checks, "files": [{"path": p} for p in files], "mergedAt": None,
-                "mergeCommit": None, **kw}
+            checks = [
+                {"name": "ci", "conclusion": "SUCCESS"},
+                {"name": "codeql", "conclusion": "SUCCESS"},
+                {"context": "orch/review", "state": "SUCCESS"},
+            ]
+        view = {
+            "number": 12,
+            "url": "u",
+            "state": "OPEN",
+            "isDraft": False,
+            "headRefOid": head,
+            "baseRefName": "main",
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "statusCheckRollup": checks,
+            "files": [{"path": p} for p in files],
+            "mergedAt": None,
+            "mergeCommit": None,
+            **kw,
+        }
         self.fake.gh_on("pr view 12 -R o/r --json number", json.dumps(view))
 
     def review(self, verdict, body="fix it"):
@@ -1114,7 +1308,9 @@ class PrReviewTests(PrBase):
         o = json.loads(out)
         self.assertEqual((o["round"], o["escalated"]), (2, True))
         pr = self.run_json()["tasks"]["T1"]
-        self.assertEqual((pr["review_rounds"], pr["pr"]["state"], pr["pr"]["escalated"]), (2, "changes_requested", True))
+        self.assertEqual(
+            (pr["review_rounds"], pr["pr"]["state"], pr["pr"]["escalated"]), (2, "changes_requested", True)
+        )
         rc, out, _ = self.review("approve", body="")  # approve clears the flag
         self.assertEqual(rc, 0)
         self.assertFalse(json.loads(out)["escalated"])
@@ -1123,8 +1319,7 @@ class PrReviewTests(PrBase):
     def test_changes_needs_body_and_pr_must_be_live(self):
         self.open_pr()
         self.fake.gh_on("--json headRefOid", json.dumps({"headRefOid": HEAD}))
-        self.assertIn("changes verdict needs --body-file",
-                      self.err("pr", "review", "T1", "--verdict", "changes"))
+        self.assertIn("changes verdict needs --body-file", self.err("pr", "review", "T1", "--verdict", "changes"))
         self.patch_run(lambda r: r["tasks"]["T1"]["pr"].update(state="merged"))
         self.assertIn("is merged", self.err("pr", "review", "T1", "--verdict", "approve"))
         self.assertIn("has no PR", self.err("pr", "review", "T2", "--verdict", "approve"))
@@ -1162,11 +1357,21 @@ class ConcurrencyTests(V2Base):
         pr = {"number": 12, "url": "u", "state": "open", "review": "none", "checks": "none"}
         self.patch_run(lambda r: [r["tasks"][t].update(pr=dict(pr)) for t in ("T1", "T2")])
         code = SLOW_CLI.format(scripts=str(SCRIPT.parent), tests=str(ROOT / "tests"))
-        cmds = [["pr", "review", "T1", "--verdict", "approve"],
-                ["pr", "review", "T2", "--verdict", "approve"],
-                ["task", "add", "T9", "--title", "Follow up", "--agent", "api", "--blocker", "bug"]]
-        procs = [subprocess.Popen([sys.executable, "-c", code, *c], stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for c in cmds]
+        cmds = [
+            ["pr", "review", "T1", "--verdict", "approve"],
+            ["pr", "review", "T2", "--verdict", "approve"],
+            ["task", "add", "T9", "--title", "Follow up", "--agent", "api", "--blocker", "bug"],
+        ]
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", code, *c],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for c in cmds
+        ]
         for p in procs:
             out, err = p.communicate(timeout=60)
             self.assertEqual(p.returncode, 0, err or out)
@@ -1186,7 +1391,9 @@ class PrStatusMergeTests(PrBase):
         self.approved()
         out = self.j("pr", "status", "T1")
         self.assertTrue(out["gate"]["ready"])
-        self.assertEqual((out["review"], out["checks"]["summary"], out["pr"]["state"]), ("approved", "success", "approved"))
+        self.assertEqual(
+            (out["review"], out["checks"]["summary"], out["pr"]["state"]), ("approved", "success", "approved")
+        )
         self.assertEqual(self.run_json()["tasks"]["T1"]["pr"]["checks"], "success")
 
     def test_status_pending_missing_and_failure(self):
@@ -1269,23 +1476,36 @@ class PrStatusMergeTests(PrBase):
 
     def test_merge_warns_on_failing_nonrequired_check(self):
         self.approved()
-        self.set_view(checks=[{"name": "ci", "conclusion": "SUCCESS"}, {"name": "codeql", "conclusion": "SUCCESS"},
-                              {"context": "orch/review", "state": "SUCCESS"},
-                              {"name": "lint", "conclusion": "FAILURE"}])
+        self.set_view(
+            checks=[
+                {"name": "ci", "conclusion": "SUCCESS"},
+                {"name": "codeql", "conclusion": "SUCCESS"},
+                {"context": "orch/review", "state": "SUCCESS"},
+                {"name": "lint", "conclusion": "FAILURE"},
+            ]
+        )
         out = self.j("pr", "merge", "T1")
         self.assertEqual(out["warnings"], ["non-required check failing: lint"])
 
 
-ANS = {"target": "vercel", "environments": ["staging", "production"], "approvers": ["alice"],
-       "smoke_urls": {"staging": "https://s.example", "production": "https://p.example"},
-       "variables": {"production": {"VERCEL_ORG_ID": "team_x"}}}
+ANS = {
+    "target": "vercel",
+    "environments": ["staging", "production"],
+    "approvers": ["alice"],
+    "smoke_urls": {"staging": "https://s.example", "production": "https://p.example"},
+    "variables": {"production": {"VERCEL_ORG_ID": "team_x"}},
+}
 
 
 # Flags the real gh 2.x accepts per subcommand (checked with `gh <cmd> --help`).
 GH_FLAGS = {
-    ("repo", "view"): {"--json"},                 # OWNER/REPO is positional; no -R
-    ("repo", "edit"): {"--enable-squash-merge", "--enable-merge-commit", "--enable-rebase-merge",
-                       "--delete-branch-on-merge"},
+    ("repo", "view"): {"--json"},  # OWNER/REPO is positional; no -R
+    ("repo", "edit"): {
+        "--enable-squash-merge",
+        "--enable-merge-commit",
+        "--enable-rebase-merge",
+        "--delete-branch-on-merge",
+    },
     ("api",): {"-X", "--input", "-f", "-F", "--jq", "--method"},  # no -R
     ("pr", "create"): {"-R", "--base", "--head", "--title", "--body-file", "--draft"},
     ("pr", "review"): {"-R", "--comment", "--approve", "--request-changes", "--body-file"},
@@ -1298,11 +1518,32 @@ GH_FLAGS = {
     ("variable", "set"): {"-R", "--env", "--body"},
 }
 GH_JSON = {
-    ("repo", "view"): {"nameWithOwner", "defaultBranchRef", "visibility", "isEmpty", "viewerPermission",
-                       "deleteBranchOnMerge", "squashMergeAllowed", "mergeCommitAllowed", "rebaseMergeAllowed"},
+    ("repo", "view"): {
+        "nameWithOwner",
+        "defaultBranchRef",
+        "visibility",
+        "isEmpty",
+        "viewerPermission",
+        "deleteBranchOnMerge",
+        "squashMergeAllowed",
+        "mergeCommitAllowed",
+        "rebaseMergeAllowed",
+    },
     ("run", "list"): {"databaseId", "workflowName", "status", "conclusion", "headSha", "url", "createdAt"},
-    ("pr", "view"): {"number", "url", "state", "isDraft", "headRefOid", "baseRefName", "mergeable",
-                     "mergeStateStatus", "statusCheckRollup", "files", "mergedAt", "mergeCommit"},
+    ("pr", "view"): {
+        "number",
+        "url",
+        "state",
+        "isDraft",
+        "headRefOid",
+        "baseRefName",
+        "mergeable",
+        "mergeStateStatus",
+        "statusCheckRollup",
+        "files",
+        "mergedAt",
+        "mergeCommit",
+    },
 }
 
 
@@ -1313,7 +1554,7 @@ def assert_gh_shapes(tc, calls):
             continue
         key = (args[0],) if args[0] == "api" else tuple(args[:2])
         tc.assertIn(key, GH_FLAGS, f"unaudited gh call: {args}")
-        flags = [x for x in args[len(key):] if x.startswith("-") and not x.startswith("--body=") and x != "-"]
+        flags = [x for x in args[len(key) :] if x.startswith("-") and not x.startswith("--body=") and x != "-"]
         tc.assertFalse(set(flags) - GH_FLAGS[key], f"bad flag in {args}")
         if key in GH_JSON and "--json" in args:
             tc.assertFalse(set(args[args.index("--json") + 1].split(",")) - GH_JSON[key], f"bad --json in {args}")
@@ -1324,8 +1565,18 @@ def assert_gh_shapes(tc, calls):
 class ArgvShapeTests(PrBase):
     def test_detect_plan_health_pr_flow_shapes(self):
         f = self.fake
-        f.gh_on("repo view", json.dumps({"nameWithOwner": "o/r", "defaultBranchRef": {"name": "main"},
-                                          "visibility": "PUBLIC", "isEmpty": False, "viewerPermission": "ADMIN"}))
+        f.gh_on(
+            "repo view",
+            json.dumps(
+                {
+                    "nameWithOwner": "o/r",
+                    "defaultBranchRef": {"name": "main"},
+                    "visibility": "PUBLIC",
+                    "isEmpty": False,
+                    "viewerPermission": "ADMIN",
+                }
+            ),
+        )
         f.gh_on("run list", "[]")
         for a in (("git", "detect"), ("git", "plan"), ("git", "health")):
             self.cli(*a)
@@ -1334,9 +1585,12 @@ class ArgvShapeTests(PrBase):
         self.review("approve", body="ok")
         self.cli("pr", "status", "T1")
         self.cli("pr", "merge", "T1")
-        self.assertIn("repo view o/r --json nameWithOwner,defaultBranchRef,visibility,isEmpty,"
-                      "viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,"
-                      "rebaseMergeAllowed", f.gh_argvs())
+        self.assertIn(
+            "repo view o/r --json nameWithOwner,defaultBranchRef,visibility,isEmpty,"
+            "viewerPermission,deleteBranchOnMerge,squashMergeAllowed,mergeCommitAllowed,"
+            "rebaseMergeAllowed",
+            f.gh_argvs(),
+        )
         assert_gh_shapes(self, [a for a, _ in f.gh_calls])
         seen = {tuple(a[:2]) for a, _ in f.gh_calls}
         for need in (("repo", "view"), ("run", "list"), ("pr", "create"), ("pr", "review"), ("pr", "merge")):
@@ -1345,12 +1599,24 @@ class ArgvShapeTests(PrBase):
     def test_empty_repo_detect(self):
         f = self.fake
         f.git_on("rev-list --count", "0\n")
-        f.gh_on("repo view", json.dumps({"nameWithOwner": "o/r", "defaultBranchRef": {"name": ""},
-                                          "visibility": "PUBLIC", "isEmpty": True, "viewerPermission": "ADMIN"}))
+        f.gh_on(
+            "repo view",
+            json.dumps(
+                {
+                    "nameWithOwner": "o/r",
+                    "defaultBranchRef": {"name": ""},
+                    "visibility": "PUBLIC",
+                    "isEmpty": True,
+                    "viewerPermission": "ADMIN",
+                }
+            ),
+        )
         f.gh_on("branches/main/protection", orch.OrchError("gh api: Not Found (HTTP 404)"))
         d = self.j("git", "detect")
-        self.assertEqual((d["visibility"], d["empty"], d["permission"], d["default_branch"], d["mode"]),
-                         ("public", True, "ADMIN", None, "greenfield"))
+        self.assertEqual(
+            (d["visibility"], d["empty"], d["permission"], d["default_branch"], d["mode"]),
+            ("public", True, "ADMIN", None, "greenfield"),
+        )
         self.assertEqual(d["base_branch"], "main")
         plan = self.j("git", "plan")
         self.assertEqual(plan["commands"][0]["id"], "bootstrap")
@@ -1369,7 +1635,9 @@ class IdentityTests(PrBase):
     def test_plus_address_and_flags(self):
         i = self.ident()
         self.assertEqual((i["agent"], i["name"], i["email"]), ("api", "Machamp api agent", "ch.v+api@example.com"))
-        self.assertEqual(i["commit_flags"], ["-c", "user.name=Machamp api agent", "-c", "user.email=ch.v+api@example.com"])
+        self.assertEqual(
+            i["commit_flags"], ["-c", "user.name=Machamp api agent", "-c", "user.email=ch.v+api@example.com"]
+        )
         self.assertEqual(i["env"]["GIT_AUTHOR_EMAIL"], "ch.v+api@example.com")
         self.assertEqual(i["trailer"], "Co-authored-by: Machamp api agent <ch.v+api@example.com>")
         out = self.j("git", "identity")
@@ -1412,8 +1680,13 @@ class IdentityTests(PrBase):
         self.assertEqual(self.ident()["name"], "Ch Varun api agent")
 
     def test_role_mapping_and_hash_fallback(self):
-        ag = [{"name": "architect", "extends": "architect"}, {"name": "x1", "extends": "nope"},
-              {"name": "x2"}, {"name": "ui", "extends": "frontend"}, {"name": "ui2", "extends": "frontend"}]
+        ag = [
+            {"name": "architect", "extends": "architect"},
+            {"name": "x1", "extends": "nope"},
+            {"name": "x2"},
+            {"name": "ui", "extends": "frontend"},
+            {"name": "ui2", "extends": "frontend"},
+        ]
         a = orch.team_pokemon({}, ag)
         self.assertEqual(a["architect"][0], "Alakazam")
         self.assertEqual(a["ui"][0], "Eevee")
@@ -1441,7 +1714,9 @@ class IdentityTests(PrBase):
     def test_task_start_line(self):
         self.patch_run(lambda r: r["tasks"]["T1"].update(status="pending"))
         out = self.cli("task", "start", "T1")[1]
-        self.assertIn("commit with: git -c 'user.name=Machamp api agent' -c user.email=ch.v+api@example.com commit", out)
+        self.assertIn(
+            "commit with: git -c 'user.name=Machamp api agent' -c user.email=ch.v+api@example.com commit", out
+        )
 
     def test_pr_open_identity_warnings(self):
         self.fake.git_on("log ", "ch.v+api@example.com\n")
@@ -1480,8 +1755,18 @@ class IdentityTests(PrBase):
     def test_config_validation(self):
         for bad in ({"agent_identity": "yes"}, {"agent_email_mode": "x"}, {"agent_emails": {"a": "nope"}}):
             self.assertTrue(orch.validate_git_cfg(bad), bad)
-        self.assertEqual(orch.validate_git_cfg({"agent_identity": False, "agent_email_mode": "same", "agent_name_format": "{agent}", "agent_owner": "",
-                                                "agent_emails": {"a": "a@b.c"}}), [])
+        self.assertEqual(
+            orch.validate_git_cfg(
+                {
+                    "agent_identity": False,
+                    "agent_email_mode": "same",
+                    "agent_name_format": "{agent}",
+                    "agent_owner": "",
+                    "agent_emails": {"a": "a@b.c"},
+                }
+            ),
+            [],
+        )
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())["git"]
         self.assertEqual((d["agent_identity"], d["agent_email_mode"], d["agent_emails"]), (True, "plus", {}))
 
@@ -1501,8 +1786,10 @@ class DeployTests(V2Base):
         out = self.plan()
         self.assertEqual(out["template"], "workflows/deploy-vercel.yml")
         self.assertTrue(out["approval_required"])
-        self.assertEqual([f["path"] for f in out["files"]],
-                         [".github/workflows/deploy-staging.yml", ".github/workflows/deploy-production.yml"])
+        self.assertEqual(
+            [f["path"] for f in out["files"]],
+            [".github/workflows/deploy-staging.yml", ".github/workflows/deploy-production.yml"],
+        )
         ids = [c["id"] for c in out["settings_commands"]]
         self.assertEqual(ids, ["env-staging", "env-production", "var-production-VERCEL_ORG_ID"])
         tok = [c for c in out["credentials"] if c["name"] == "VERCEL_TOKEN" and c["environment"] == "production"][0]
@@ -1529,10 +1816,15 @@ class DeployTests(V2Base):
         self.assertTrue(all(f["action"] == "skip-exists" for f in out["files"]))
 
     def test_invalid_answers(self):
-        for bad, why in (({**ANS, "target": "heroku"}, "target"), ({**ANS, "environments": []}, "environments"),
-                         ({**ANS, "smoke_urls": {"staging": "x"}}, "smoke_urls"),
-                         ({"target": "aws", "environments": ["p"], "smoke_urls": {"p": "u"}}, "deploy_cmd")):
-            self.assertIn(f"invalid answers: {why}", self.err("deploy", "plan", "--answers", "-", stdin=json.dumps(bad)))
+        for bad, why in (
+            ({**ANS, "target": "heroku"}, "target"),
+            ({**ANS, "environments": []}, "environments"),
+            ({**ANS, "smoke_urls": {"staging": "x"}}, "smoke_urls"),
+            ({"target": "aws", "environments": ["p"], "smoke_urls": {"p": "u"}}, "deploy_cmd"),
+        ):
+            self.assertIn(
+                f"invalid answers: {why}", self.err("deploy", "plan", "--answers", "-", stdin=json.dumps(bad))
+            )
 
     def test_apply_needs_both_flags_and_runs_env_commands(self):
         self.assertEqual(self.cli("deploy", "plan", "--answers", "-", "--yes", stdin=json.dumps(ANS))[0], 2)
@@ -1560,13 +1852,25 @@ class DeployTests(V2Base):
         self.assertIn("cannot resolve approver", self.err("deploy", "plan", "--answers", "-", stdin=json.dumps(ANS)))
 
     def test_pages_forced_env_and_other_target(self):
-        out = self.plan({"target": "pages", "environments": ["production"], "build_cmd": "npm run build",
-                         "output_dir": "dist", "smoke_urls": {"production": "https://x.github.io"}})
+        out = self.plan(
+            {
+                "target": "pages",
+                "environments": ["production"],
+                "build_cmd": "npm run build",
+                "output_dir": "dist",
+                "smoke_urls": {"production": "https://x.github.io"},
+            }
+        )
         self.assertEqual(out["environments"], ["github-pages"])
         self.assertTrue(any("overridden" in w for w in out["warnings"]))
         self.assertIn("pages-source", [c["id"] for c in out["settings_commands"]])
-        out = self.plan({"target": "other", "environments": ["production"],
-                         "custom_credentials": [{"name": "X_KEY", "kind": "secret", "obtain": "somewhere"}]})
+        out = self.plan(
+            {
+                "target": "other",
+                "environments": ["production"],
+                "custom_credentials": [{"name": "X_KEY", "kind": "secret", "obtain": "somewhere"}],
+            }
+        )
         self.assertEqual((out["files"], out["template"]), ([], None))
         self.assertTrue(any("no template for target 'other'" in w for w in out["warnings"]))
         self.assertEqual(out["credentials"][0]["store"], "gh secret set X_KEY -R o/r --env production")
@@ -1600,16 +1904,30 @@ class GuardTests(V2Base):
         self.assertIn(text, r[1], cmd)
 
     def test_d1_force_push(self):
-        for c in ("git push -f", "git push --force origin x", "git push --force-with-lease origin x",
-                  "git push origin +x:y", "git push --mirror", "git push -fu origin x", "git push --force-if-includes"):
+        for c in (
+            "git push -f",
+            "git push --force origin x",
+            "git push --force-with-lease origin x",
+            "git push origin +x:y",
+            "git push --mirror",
+            "git push -fu origin x",
+            "git push --force-if-includes",
+        ):
             self.denied(c, "force-push is never allowed")
         self.denied('bash -c "git push -f"', "force-push")
         self.assertIsNone(self.guard("git push -u origin feature"))
 
     def test_d2_push_to_base(self):
-        for c in ("git push origin main", "git push origin HEAD:main", "git push origin :main",
-                  "git push origin refs/heads/main", "git push origin feature:main", "git push --all",
-                  "git push --delete origin main", "git push origin '*:main'"):
+        for c in (
+            "git push origin main",
+            "git push origin HEAD:main",
+            "git push origin :main",
+            "git push origin refs/heads/main",
+            "git push origin feature:main",
+            "git push --all",
+            "git push --delete origin main",
+            "git push origin '*:main'",
+        ):
             self.denied(c, "pushing to main is not allowed; open a PR: orch.py pr open <task>")
         self.assertIsNone(self.guard("git push origin feature"))
         self.assertIsNone(self.guard("git push"))  # bare push on a feature branch
@@ -1650,7 +1968,11 @@ class GuardTests(V2Base):
 
     def test_d6_subagent_only_actions(self):
         orch_py = f'python3 "{SCRIPT}"'
-        for c in (f"{orch_py} pr merge T1", f"{orch_py} git plan --apply --yes", f"{orch_py} deploy plan --answers a --apply --yes"):
+        for c in (
+            f"{orch_py} pr merge T1",
+            f"{orch_py} git plan --apply --yes",
+            f"{orch_py} deploy plan --answers a --apply --yes",
+        ):
             self.denied(c, "only the orchestrator (main session)", agent="orch-demo-api")
             self.assertIsNone(self.guard(c))  # main session allowed
         self.assertIsNone(self.guard(f"{orch_py} git plan", agent="orch-demo-api"))
@@ -1665,10 +1987,17 @@ class GuardTests(V2Base):
         self.assertIsNone(self.guard(f"{orch_py} pr review T1 --verdict approve", agent="Explore"))
 
     def test_a1_ask(self):
-        for c in ("gh secret set X", "gh variable delete Y", "gh workflow run deploy.yml", "gh repo edit o/r --x",
-                  "gh release create v1", "gh api -X PUT repos/o/r/rulesets/1",
-                  "gh api --method=DELETE repos/o/r/branches/main/protection",
-                  "gh api repos/o/r/environments/prod -f x=1", "gh api -XPATCH repos/o/r/pages"):
+        for c in (
+            "gh secret set X",
+            "gh variable delete Y",
+            "gh workflow run deploy.yml",
+            "gh repo edit o/r --x",
+            "gh release create v1",
+            "gh api -X PUT repos/o/r/rulesets/1",
+            "gh api --method=DELETE repos/o/r/branches/main/protection",
+            "gh api repos/o/r/environments/prod -f x=1",
+            "gh api -XPATCH repos/o/r/pages",
+        ):
             r = self.guard(c)
             self.assertEqual(r[0], "ask", c)
             self.assertIn("needs explicit user approval", r[1])
@@ -1702,7 +2031,6 @@ class GuardTests(V2Base):
         self.assertEqual(hooks[0]["matcher"], "Write|Edit|MultiEdit|NotebookEdit")
         self.assertEqual(hooks[1]["matcher"], "Bash")
         self.assertIn("hook pretool", hooks[1]["hooks"][0]["command"])
-
 
 
 if __name__ == "__main__":

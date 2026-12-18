@@ -1,4 +1,5 @@
 """One test per failure listed for 2.5.0: each reproduces a way the skill used to fail."""
+
 import json
 import os
 import subprocess
@@ -23,8 +24,7 @@ def report(status="done", **kw):
 class Rel(T.Base):
     def one_task(self, verify=None, **task):
         team = [{"name": "api", "extends": "backend", "owns": ["backend/**"]}]
-        t = {"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"],
-             "verify": verify or [PASS], **task}
+        t = {"id": "T1", "title": "API", "agent": "api", "acceptance": ["x"], "verify": verify or [PASS], **task}
         self.init_run(team=team, tasks=[t])
 
     def run_json(self):
@@ -102,9 +102,14 @@ class PlanAndOwnership(Rel):
         self.assertFalse(orch.owned_by("backend/../frontend/x.js", ["backend/**"]))
         self.assertFalse(orch.owned_by("../x", ["**"]))
         self.assertFalse(orch.owned_by("backend/a/b.py", ["backend/*"]))
-        for path, glob in [("backend/a/b.py", "backend/**"), ("backend/a.py", "backend/*"),
-                           ("a/test_x.py", "**/test_*.py"), ("test_x.py", "**/test_*.py"),
-                           ("backend/a.py", "backend"), ("backend/a.py", "backend/")]:
+        for path, glob in [
+            ("backend/a/b.py", "backend/**"),
+            ("backend/a.py", "backend/*"),
+            ("a/test_x.py", "**/test_*.py"),
+            ("test_x.py", "**/test_*.py"),
+            ("backend/a.py", "backend"),
+            ("backend/a.py", "backend/"),
+        ]:
             self.assertTrue(orch.owned_by(path, [glob]), (path, glob))
         # deny rules stay broad: loosening them would remove protection
         self.assertTrue(orch.denied_by("a/b/.env", ["*.env"]))
@@ -142,8 +147,20 @@ class PlanAndOwnership(Rel):
         self.assertEqual(fm["maxTurns"], 100)
 
     def test_f18_changes_outside_ownership_are_reported(self):
-        git = lambda *a: subprocess.run(["git", "-C", str(self.proj), "-c", "user.name=t",  # noqa: E731
-                                         "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git = lambda *a: subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.proj),
+                "-c",
+                "user.name=t",  # noqa: E731
+                "-c",
+                "user.email=t@t",
+                *a,
+            ],
+            check=True,
+            capture_output=True,
+        )
         git("init", "-q")
         git("commit", "-q", "--allow-empty", "-m", "init")
         self.one_task()
@@ -153,10 +170,21 @@ class PlanAndOwnership(Rel):
         self.assertEqual(rc, 0, err)
         self.assertIn("stray.sh", out)
 
-
     def test_f18_worktree_tasks_are_checked_in_both_checkouts(self):
-        git = lambda *a: subprocess.run(["git", "-C", str(self.proj), "-c", "user.name=t",  # noqa: E731
-                                         "-c", "user.email=t@t", *a], check=True, capture_output=True)
+        git = lambda *a: subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.proj),
+                "-c",
+                "user.name=t",  # noqa: E731
+                "-c",
+                "user.email=t@t",
+                *a,
+            ],
+            check=True,
+            capture_output=True,
+        )
         git("init", "-q")
         (self.proj / ".gitignore").write_text(".claude/\nplan.md\n")
         git("add", ".gitignore")
@@ -205,11 +233,19 @@ class NeverStuckNeverLost(Rel):
 
     def test_f16_lock_wait_is_bounded(self):
         path = self.proj / "x.lock"
-        holder = subprocess.Popen([sys.executable, "-c",
-                                   "import sys,time; sys.path.insert(0, sys.argv[1]); import orch\n"
-                                   "with orch.locked(__import__('pathlib').Path(sys.argv[2])):\n"
-                                   "    print('held', flush=True); time.sleep(20)",
-                                   str(T.SCRIPT.parent), str(path)], stdout=subprocess.PIPE, text=True)
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys,time; sys.path.insert(0, sys.argv[1]); import orch\n"
+                "with orch.locked(__import__('pathlib').Path(sys.argv[2])):\n"
+                "    print('held', flush=True); time.sleep(20)",
+                str(T.SCRIPT.parent),
+                str(path),
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
         try:
             holder.stdout.readline()
             with mock.patch.object(orch, "LOCK_TIMEOUT", 0.2), self.assertRaises(orch.OrchError):
@@ -263,9 +299,11 @@ class NeverStuckNeverLost(Rel):
 class OnlyTheUserRaisesLimits(Rel):
     def test_bash_guard_asks_or_denies_without_the_repo_flow(self):
         self.one_task()
-        for cmd in ('python3 "/x/orch.py" task done T1 --accept-unverified "r"',
-                    'python3 /x/orch.py task add T9 --title t --agent api --verify "rm -rf x"',
-                    'python3 /x/orch.py task start T1 --force'):
+        for cmd in (
+            'python3 "/x/orch.py" task done T1 --accept-unverified "r"',
+            'python3 /x/orch.py task add T9 --title t --agent api --verify "rm -rf x"',
+            "python3 /x/orch.py task start T1 --force",
+        ):
             p = {"tool_name": "Bash", "tool_input": {"command": cmd}}
             self.assertEqual(self.hook("pretool", p)["permissionDecision"], "ask", cmd)
             sub = self.hook("pretool", dict(p, agent_type="orch-demo-api"))

@@ -21,6 +21,7 @@ on marketplace auto-update in settings.json (skipped with --local or --no-auto-u
 `skill` is the fallback: copies the skill folder and merges the hooks into
 settings.json (with a timestamped backup). Existing settings are preserved.
 """
+
 import argparse
 import json
 import os
@@ -38,9 +39,11 @@ REPO = "TheCoder30ec4/agent-orchestrator-skill"
 MARKETPLACE = "agent-orchestrator"
 VARIANTS = ("dev", "everyday")
 AUTH_MARK = "<!-- agent-orchestrator:authorize -->"
-AUTH_LINE = (f"{AUTH_MARK} When the agent-orchestrator `orchestrate` skill sizes a task as a team, "
-             "you may spawn the subagents it plans without asking me first. "
-             "(Remove this line, or run `install.py unauthorize`, to revoke.)")
+AUTH_LINE = (
+    f"{AUTH_MARK} When the agent-orchestrator `orchestrate` skill sizes a task as a team, "
+    "you may spawn the subagents it plans without asking me first. "
+    "(Remove this line, or run `install.py unauthorize`, to revoke.)"
+)
 
 
 def config_dir():
@@ -94,13 +97,12 @@ def install_plugin(a):
 
 def hook_entries(script):
     """Hooks from plugin/hooks/hooks.json with an absolute script path."""
-    raw = HOOKS_SRC.read_text().replace('${CLAUDE_PLUGIN_ROOT}/skills/orchestrate/scripts/orch.py', str(script))
+    raw = HOOKS_SRC.read_text().replace("${CLAUDE_PLUGIN_ROOT}/skills/orchestrate/scripts/orch.py", str(script))
     return json.loads(raw)["hooks"]
 
 
 def is_ours(group):
-    return any("orch.py" in h.get("command", "") and "hook" in h.get("command", "")
-               for h in group.get("hooks", []))
+    return any("orch.py" in h.get("command", "") and "hook" in h.get("command", "") for h in group.get("hooks", []))
 
 
 def statusline_command():
@@ -179,8 +181,16 @@ def uninstall(a):
         edit_settings(base / "settings.json", None)
     if shutil.which("claude"):
         for v in VARIANTS:
-            run(["claude", "plugin", "uninstall", f"agent-orchestrator-{v}@{MARKETPLACE}", "--scope",
-                 "user" if a.scope == "user" else "project"])
+            run(
+                [
+                    "claude",
+                    "plugin",
+                    "uninstall",
+                    f"agent-orchestrator-{v}@{MARKETPLACE}",
+                    "--scope",
+                    "user" if a.scope == "user" else "project",
+                ]
+            )
     print("Run state in .claude/orchestrator/ and reusable agents were left in place.")
 
 
@@ -236,9 +246,15 @@ def main():
     p = sub.add_parser("zip")
     p.add_argument("--out", default=str(ROOT / "dist" / "orchestrate-skill.zip"))
     a = ap.parse_args()
-    {"plugin": install_plugin, "skill": install_skill, "uninstall": uninstall, "zip": make_zip,
-     "statusline": statusline,
-     "authorize": authorize, "unauthorize": unauthorize}[a.cmd](a)
+    {
+        "plugin": install_plugin,
+        "skill": install_skill,
+        "uninstall": uninstall,
+        "zip": make_zip,
+        "statusline": statusline,
+        "authorize": authorize,
+        "unauthorize": unauthorize,
+    }[a.cmd](a)
 
 
 if __name__ == "__main__":

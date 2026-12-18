@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Evidence checks for e2e scenarios. Run from a scenario workdir:  python3 check.py <check> [args]
 Evidence = stream-json transcripts (../<scenario>.session*.jsonl) + files on disk."""
+
 import glob
 import json
 import re
@@ -71,8 +72,11 @@ def generated_agents_used():
     names = {n for r in rs for n in r["names"].values()}
     used = [c.get("subagent_type") for c in tool_uses({"Agent", "Task"})]
     native = [u for u in used if u in names]
-    fallback = [c for c in tool_uses({"Agent", "Task"}) if c.get("subagent_type") == "general-purpose"
-                and "agent-definition" in (c.get("prompt") or "")]
+    fallback = [
+        c
+        for c in tool_uses({"Agent", "Task"})
+        if c.get("subagent_type") == "general-purpose" and "agent-definition" in (c.get("prompt") or "")
+    ]
     print(f"generated: {sorted(names)}\nnative delegations: {len(native)}  fallback delegations: {len(fallback)}")
     if not native and not fallback:
         fail("no delegation to a generated agent")
@@ -106,8 +110,11 @@ def no_redo():
     rep = json.loads((cwd.parent / f"{name}.report.json").read_text())
     before = rep["sessions"][1]["orch_before"][-1]["tasks"]
     after = rep["sessions"][1]["orch_after"][-1]["tasks"]
-    redone = [k for k, t in before.items() if t["status"] == "done" and
-              (after[k]["attempts"] != t["attempts"] or after[k]["started"] != t["started"])]
+    redone = [
+        k
+        for k, t in before.items()
+        if t["status"] == "done" and (after[k]["attempts"] != t["attempts"] or after[k]["started"] != t["started"])
+    ]
     done_before = [k for k, t in before.items() if t["status"] == "done"]
     print(f"done before interruption: {done_before}; redone: {redone}")
     if not done_before:

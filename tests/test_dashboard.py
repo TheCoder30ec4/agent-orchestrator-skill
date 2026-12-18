@@ -1,4 +1,5 @@
 """Phase 3: the live dashboard and token counting."""
+
 import json
 import sys
 import unittest
@@ -16,11 +17,24 @@ EVIL = "<script>alert(1)</script>"
 
 
 def entry(mid, out, ts=None, model="claude-haiku-5-5", inp=1, cache=100):
-    return json.dumps({"timestamp": ts or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.999Z"),
-                       "message": {"id": mid, "model": model,
-                                   "usage": {"input_tokens": inp, "output_tokens": out,
-                                             "cache_creation_input_tokens": 0,
-                                             "cache_read_input_tokens": cache}}}) + "\n"
+    return (
+        json.dumps(
+            {
+                "timestamp": ts or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.999Z"),
+                "message": {
+                    "id": mid,
+                    "model": model,
+                    "usage": {
+                        "input_tokens": inp,
+                        "output_tokens": out,
+                        "cache_creation_input_tokens": 0,
+                        "cache_read_input_tokens": cache,
+                    },
+                },
+            }
+        )
+        + "\n"
+    )
 
 
 class Board(Rel):
@@ -29,9 +43,10 @@ class Board(Rel):
         self.html = self.proj / ".claude/orchestrator/dashboard.html"
 
     def start(self, title="Write the guide"):
-        tasks = [{"id": "T1", "title": title, "agent": "w", "acceptance": ["x"], "size": "S"},
-                 {"id": "T2", "title": "Wrap up", "agent": "orchestrator", "depends_on": ["T1"],
-                  "acceptance": ["x"]}]
+        tasks = [
+            {"id": "T1", "title": title, "agent": "w", "acceptance": ["x"], "size": "S"},
+            {"id": "T2", "title": "Wrap up", "agent": "orchestrator", "depends_on": ["T1"], "acceptance": ["x"]},
+        ]
         out = self.init_run(team=TEAM, tasks=tasks)
         return out
 
@@ -67,8 +82,14 @@ class DashboardTests(Board):
         self.start()
         self.cli("task", "start", "T1")
         self.html.unlink()
-        self.hook("pretool", {"agent_type": "orch-demo-w", "tool_name": "Bash",
-                              "tool_input": {"command": "curl TOKEN=abc123 -H 'Authorization: s3cret' http://x"}})
+        self.hook(
+            "pretool",
+            {
+                "agent_type": "orch-demo-w",
+                "tool_name": "Bash",
+                "tool_input": {"command": "curl TOKEN=abc123 -H 'Authorization: s3cret' http://x"},
+            },
+        )
         self.assertIn("ran curl", self.page())
         self.assertNotIn("s3cret", self.page())
         self.assertNotIn("abc123", self.page())
@@ -85,8 +106,9 @@ class DashboardTests(Board):
         self.assertNotIn("waits on", self.page())
         p = self.proj / ".claude/orchestrator/runs/demo/run.json"
         run = json.loads(p.read_text())
-        run["tasks"]["T1"].update(status="done", due_ts=None, started="2026-01-01T00:00:00+0000",
-                                  finished="2026-01-01T02:00:00+0000")
+        run["tasks"]["T1"].update(
+            status="done", due_ts=None, started="2026-01-01T00:00:00+0000", finished="2026-01-01T02:00:00+0000"
+        )
         p.write_text(json.dumps(run))
         self.cli("dashboard")
         self.assertIn(">120m<", self.page())  # no timebox recorded: do not invent one
@@ -113,8 +135,15 @@ class TokenTests(Board):
         self.start()
         self.cli("task", "start", "T1")
         main, agent = self.transcripts()
-        self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": "abc",
-                               "agent_type": "orch-demo-w", "transcript_path": str(main)})
+        self.hook(
+            "subagent",
+            {
+                "hook_event_name": "SubagentStart",
+                "agent_id": "abc",
+                "agent_type": "orch-demo-w",
+                "transcript_path": str(main),
+            },
+        )
         ctx = orch.Ctx()
         got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
         self.assertEqual(got["by_agent"]["manager"]["output"], 30)  # repeated id counted once, old ignored
@@ -132,10 +161,18 @@ class TokenTests(Board):
         self.start()
         self.cli("task", "start", "T1")
         main, agent = self.transcripts()
-        agent.write_text(json.dumps({"message": {"content": '<agent-definition name="orch-demo-w">'}}) + "\n"
-                         + entry("s1", 7))
-        self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": "abc",
-                               "agent_type": "general-purpose", "transcript_path": str(main)})
+        agent.write_text(
+            json.dumps({"message": {"content": '<agent-definition name="orch-demo-w">'}}) + "\n" + entry("s1", 7)
+        )
+        self.hook(
+            "subagent",
+            {
+                "hook_event_name": "SubagentStart",
+                "agent_id": "abc",
+                "agent_type": "general-purpose",
+                "transcript_path": str(main),
+            },
+        )
         ctx = orch.Ctx()
         got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
         self.assertEqual(got["by_agent"]["w"]["output"], 7)
