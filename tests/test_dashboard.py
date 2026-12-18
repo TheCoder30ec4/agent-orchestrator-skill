@@ -3,7 +3,7 @@
 import json
 import sys
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -148,7 +148,7 @@ class TokenTests(Board):
         got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
         self.assertEqual(got["by_agent"]["manager"]["output"], 30)  # repeated id counted once, old ignored
         self.assertEqual(got["by_agent"]["w"]["output"], 7)
-        self.assertEqual(got["by_task"]["T1"], 108)
+        self.assertEqual(got["by_task"].get("T1", 0), 108)
         with open(agent, "a") as f:
             f.write(entry("s2", 5) + '{"half a line')
         got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
@@ -177,6 +177,83 @@ class TokenTests(Board):
         got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
         self.assertEqual(got["by_agent"]["w"]["output"], 7)
         self.assertNotIn("general-purpose", got["by_agent"])
+
+    def stamp_history(self):
+        """Give every history event a time two minutes after the last, so the attempts do not depend on the clock.
+
+        `started` and `finished` follow the history, as `task start|done|fail` leave them.
+        """
+        path = self.proj / ".claude/orchestrator/runs/demo/run.json"
+        run = json.loads(path.read_text())
+        base = datetime.now(timezone.utc) + timedelta(hours=1)  # after the run's clock start
+        i = 0
+        for t in run["tasks"].values():
+            for h in t["history"]:
+                h["ts"] = (base + timedelta(minutes=2 * i)).strftime("%Y-%m-%dT%H:%M:%S+0000")
+                i += 1
+            starts_ = [h["ts"] for h in t["history"] if h["event"].startswith("start")]
+            if starts_:
+                t["started"] = starts_[-1]
+                if t.get("finished"):
+                    t["finished"] = t["history"][-1]["ts"]
+        path.write_text(json.dumps(run))
+        return [h["ts"] for t in run["tasks"].values() for h in t["history"] if h["event"].startswith("start")]
+
+    def utc(self, stamp, minutes=0):
+        when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z") + timedelta(minutes=minutes)
+        return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def test_a_retried_task_counts_the_tokens_of_every_attempt(self):
+        self.start()
+        self.cli("task", "start", "T1")
+        main, agent = self.transcripts()
+        self.hook(
+            "subagent",
+            {
+                "hook_event_name": "SubagentStart",
+                "agent_id": "abc",
+                "agent_type": "orch-demo-w",
+                "transcript_path": str(main),
+            },
+        )
+        self.cli("task", "fail", "T1", "--reason", "tests")
+        self.cli("task", "retry", "T1")
+        self.cli("task", "start", "T1")  # overwrites `started`; the first attempt must still count
+        first, second = self.stamp_history()
+        agent.write_text(entry("a1", 10, ts=self.utc(first, 1)) + entry("a2", 20, ts=self.utc(second, 1)))
+        ctx = orch.Ctx()
+        got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
+        self.assertEqual(got["by_task"].get("T1", 0), 111 + 121)  # both attempts: 1 + 10 + 100, then 1 + 20 + 100
+        self.assertEqual(got["by_agent"]["w"]["total"], 111 + 121)
+
+    def test_an_agent_that_moves_on_to_a_second_task_is_split_between_them(self):
+        self.init_run(
+            team=TEAM,
+            tasks=[
+                {"id": "T1", "title": "First", "agent": "w", "acceptance": ["x"]},
+                {"id": "T2", "title": "Second", "agent": "w", "acceptance": ["x"], "depends_on": ["T1"]},
+            ],
+        )
+        self.cli("task", "start", "T1")
+        main, agent = self.transcripts()
+        self.hook(
+            "subagent",
+            {
+                "hook_event_name": "SubagentStart",
+                "agent_id": "abc",
+                "agent_type": "orch-demo-w",
+                "transcript_path": str(main),
+            },
+        )
+        self.done("T1")
+        self.cli("task", "start", "T2")
+        first, second = self.stamp_history()
+        agent.write_text(entry("a1", 10, ts=self.utc(first, 1)) + entry("a2", 20, ts=self.utc(second, 1)))
+        ctx = orch.Ctx()
+        got = orch.count_tokens(ctx, ctx.load_run(), max_age=0)
+        self.assertEqual(got["by_task"].get("T1", 0), 111)
+        self.assertEqual(got["by_task"].get("T2", 0), 121)
+        self.assertEqual(got["by_agent"]["w"]["total"], 232)
 
     def test_no_transcripts_says_unavailable(self):
         self.start()

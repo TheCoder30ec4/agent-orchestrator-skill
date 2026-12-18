@@ -1737,6 +1737,7 @@ def read_new_usage(path, state, since, budget=20_000_000):
     end = chunk.rfind(b"\n") + 1  # never consume a half-written line
     state["offset"] = state.get("offset", 0) + end
     totals = state.setdefault("totals", {k: 0 for k in TOKEN_KEYS})
+    minutes = state.setdefault("minutes", {})  # tokens per UTC minute, to tell which task they fell in
     for line in chunk[:end].splitlines():
         try:
             o = json.loads(line)
@@ -1744,12 +1745,44 @@ def read_new_usage(path, state, since, budget=20_000_000):
             if str(o.get("timestamp", ""))[:19] < since:
                 continue
             counts = {k: int(usage.get(v) or 0) for k, v in TOKEN_KEYS.items()}
+            minute = str(o.get("timestamp", ""))[:16]
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
         previous = state.get("last") if mid and state.get("last_id") == mid else {}
+        step = 0
         for k in TOKEN_KEYS:
             totals[k] += counts[k] - (previous or {}).get(k, 0)
+            step += counts[k] - (previous or {}).get(k, 0)
+        minutes[minute] = minutes.get(minute, 0) + step
         state.update(last_id=mid, last=counts)
+
+
+def utc_minute(stamp):
+    """The UTC minute ('YYYY-MM-DDTHH:MM') of a time with an offset, as `now()` writes it. '' if unreadable."""
+    try:
+        when = datetime.datetime.strptime(re.sub(r"\.\d+", "", str(stamp)), "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return ""
+    return when.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M")
+
+
+def task_windows(t):
+    """(start, end) UTC minutes of each attempt of a task, from its history. An attempt still open ends at '~'."""
+    wins, opened = [], None
+    for h in t.get("history", []):
+        event = h.get("event", "")
+        if event.startswith("start") and opened is None:
+            opened = utc_minute(h.get("ts"))
+        elif opened is not None and event in ("done", "failed", "retry", "skipped", "cut"):
+            wins.append((opened, utc_minute(h.get("ts"))))
+            opened = None
+    if opened is not None:
+        # `start` does not clear `finished` left by an earlier attempt, so it counts only when the task is not running
+        end = "~" if t.get("status") == "in_progress" else utc_minute(t.get("finished")) or "~"
+        wins.append((opened, end))
+    if not wins and t.get("started"):
+        wins.append((utc_minute(t["started"]), utc_minute(t.get("finished")) or "~"))
+    return wins
 
 
 def run_events(ctx, rid, tail=None):
@@ -1827,11 +1860,22 @@ def count_tokens(ctx, run, max_age=10):
         for k in TOKEN_KEYS:
             row[k] += totals.get(k, 0)
         row["total"] += total
-        when = (starts.get(aid) or {}).get("ts", "")
-        for tid, t in run["tasks"].items():
-            if aid and t["agent"] == name and t.get("started") and t["started"] <= when <= (t.get("finished") or "~"):
-                by_task[tid] = by_task.get(tid, 0) + total
-                break
+        if aid:
+            # An agent's tokens go to the attempts it was working in, minute by minute, so a retried task keeps
+            # every attempt and an agent that moves on to a second task is split between them. A minute covered
+            # by several attempts is shared evenly. Tokens with no minute (older caches) use the agent's start.
+            buckets = dict(state.get("minutes") or {})
+            when = utc_minute((starts.get(aid) or {}).get("ts"))
+            rest = total - sum(buckets.values())
+            if rest:
+                buckets[when] = buckets.get(when, 0) + rest
+            windows = {tid: task_windows(t) for tid, t in run["tasks"].items() if t["agent"] == name}
+            for minute, amount in buckets.items():
+                owners = [tid for tid, wins in windows.items() if any(a <= minute <= b for a, b in wins)]
+                if owners:
+                    share, extra = divmod(amount, len(owners))
+                    for n, tid in enumerate(owners):
+                        by_task[tid] = by_task.get(tid, 0) + share + (extra if n == 0 else 0)
     return {
         "by_agent": by_agent,
         "by_task": by_task,
