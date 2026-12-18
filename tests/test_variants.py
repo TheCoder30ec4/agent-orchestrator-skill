@@ -187,7 +187,10 @@ class NameAndVersionTests(unittest.TestCase):
         self.assertEqual(v, orch.VERSION, "variants/everyday")
         m = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
         self.assertNotIn("version", m)
-        self.assertEqual([p["name"] for p in m["plugins"]], ["agent-orchestrator-dev", "agent-orchestrator-everyday"])
+        self.assertEqual(
+            [p["name"] for p in m["plugins"]],
+            ["agent-orchestrator-dev", "agent-orchestrator-everyday", "agent-orchestrator-lite"],
+        )
         for p in m["plugins"]:
             self.assertNotIn("version", p)
         self.assertIn(f"## [{orch.VERSION}]", (ROOT / "CHANGELOG.md").read_text())

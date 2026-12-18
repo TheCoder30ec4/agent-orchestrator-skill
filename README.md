@@ -27,13 +27,15 @@ There is no fixed team. A CSV script gets zero or one helper. A full-stack app g
 
 ## Which plugin do I install?
 
-One marketplace (`agent-orchestrator`), two plugins, one shared engine (`orch.py`). **Install one, not both.** Both register hooks, so you would get every reminder twice.
+The marketplace `agent-orchestrator` has two full plugins that share one engine (`orch.py`). **Install one, not both.** Both register hooks, so you would get every reminder twice.
 
 | | `agent-orchestrator-dev` | `agent-orchestrator-everyday` |
 |---|---|---|
 | For | Tech users: end-to-end software projects | Non-tech users: decks, HTML pages, documents, research, daily tasks |
 | Covers | Git repo, PRs, review, security, gated deploy | Plain-language, deliverable-first teams (typically 1-3 agents). No git |
 | Skill | `/agent-orchestrator-dev:orchestrate` | `/agent-orchestrator-everyday:orchestrate` |
+
+There is also `agent-orchestrator-lite`: the same way of working as Markdown instructions only, made for places that do not allow hooks or scripts, such as Anthropic's plugin directory. It has no live dashboard, run state or guards, so nothing is enforced by software. See [plugin-lite](plugin-lite/README.md).
 
 The examples below use the dev plugin. For everyday, replace `agent-orchestrator-dev` with `agent-orchestrator-everyday`.
 
