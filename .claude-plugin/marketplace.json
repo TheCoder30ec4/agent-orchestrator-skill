@@ -13,7 +13,12 @@
       "name": "agent-orchestrator-everyday",
       "source": "./plugin-everyday",
       "description": "For everyday work: decks, web pages, documents, research and daily tasks in plain language, no git."
+    },
+    {
+      "name": "agent-orchestrator-lite",
+      "source": "./plugin-lite",
+      "description": "Instructions only: plans and runs a small agent team from Markdown, with no hooks or scripts, so nothing is enforced by software."
     }
   ],
-  "description": "Dynamic multi-agent orchestration for Claude Code: a dev plugin and an everyday plugin."
+  "description": "Dynamic multi-agent orchestration for Claude Code: a dev plugin, an everyday plugin and a lite plugin without hooks or scripts."
 }
