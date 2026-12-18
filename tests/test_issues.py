@@ -182,6 +182,10 @@ class BacklogPublish(Gh):
         self.assertIn("context holds the home folder path", err)
         self.assertIn("acceptance holds something that looks like a token", err)
         self.assertEqual([p["title"] for p in self.posts], ["clean item"])
+        for bad in ("password=hunter2hunter", "API_KEY: abc12345", "Bearer " + "abcdefghij" * 3, "a\u200b@b.co"):
+            self.assertIsNotNone(orch.secret_in(bad), bad)
+        for ok in ("the password: field is required", "count tokens per task", "bearer of bad news"):
+            self.assertIsNone(orch.secret_in(ok), ok)
 
     def test_only_and_the_options_are_checked(self):
         self.add("one")
@@ -582,6 +586,7 @@ class TeamTake(Team):
         self.assertIn("already in this run", self.take(12, owns=("backend/a/**",), rc=1))
         self.assertIn("still working", self.take(13, owns=("backend/b/**",), rc=1))
         self.assertIn("overlaps", self.take(13, "contributor-2", owns=("backend/**",), rc=1))
+        self.assertIn("overlaps", self.take(13, "contributor-2", owns=("Backend/A/x.py",), rc=1))
         self.take(13, "contributor-2", owns=("backend/b/**",))
         self.assertIn("max_per_run", self.take(14, "contributor-1", owns=("docs/**",), rc=1))
 
@@ -598,6 +603,16 @@ class TeamTake(Team):
             "/etc/**",
             "../x/**",
             ".claude/agents",
+            ".GitHub/**",
+            ".CLAUDE/**",
+            ".Git/hooks/x",
+            "./.github/x",
+            "{.github,a}/**",
+            "./**",
+            "backend/../**",
+            "backend/../.github/x",
+            "~/x",
+            "backend\\..\\.github/x",
         ):
             self.assertIn("never .github", self.take(owns=(bad,), rc=1), bad)
         self.assertEqual(self.take(owns=("src/**", "tests/**")).count("I12 added"), 1)
@@ -722,6 +737,8 @@ class TeamGuards(Team):
             (Q1, "issues show I12", False), (Q1, "issues verdict I12 --verdict pass --as qa-1 --body-file -", False),
             (Q1, "issues verdict --as qa-1 I12 --verdict pass --body-file -", False),
             (Q1, "issues verdict I12 --verdict pass --as qa-2 --body-file -", True), (Q1, "issues verdict I12 --verdict pass --body-file -", True),
+            (Q1, "issues verdict I12 --verdict pass --as=qa-1 --body-file -", False), (Q1, "issues verdict I12 --verdict pass --as qa-1 --as qa-2 --body-file -", True),
+            (Q1, "issues verdict I12 --verdict pass --as qa-1 --as=main --body-file -", True),
             (Q1, "issues take 5 --agent contributor-1 --owns a", True), (Q1, "issues list", True), (Q1, "task done I12", True),
             ("orch-team-svc", "issues list", True), ("orch-team-svc", "issues show I12", True),
         ]  # fmt: skip
@@ -732,9 +749,20 @@ class TeamGuards(Team):
     def test_contributors_and_qa_have_no_network_or_remote_git(self):
         for agent in (C1, Q1):
             for cmd in ("gh pr list", "curl https://x", "wget x", "ssh h", "scp a b", "nc h 1", "git push origin x", "git -C w fetch", "git pull",
-                        "git remote add o u", "git clone u", "bash -c 'curl x'", "cd w && /usr/bin/curl x", "FOO=1 gh api x"):  # fmt: skip
+                        "git remote add o u", "git clone u", "bash -c 'curl x'", "cd w && /usr/bin/curl x", "FOO=1 gh api x",
+                        "time curl x", "nohup curl x", "echo x | xargs -n1 curl", "{ curl x; }", "busybox wget x", "git ls-remote u",
+                        "git submodule update", "/usr/bin/env -i curl x"):  # fmt: skip
                 self.assertEqual(self.ask(cmd, agent), "deny", f"{agent}: {cmd}")
-            for cmd in ("git status", "git diff HEAD", "git commit -m x", "make check", "ls"):
+            for cmd in (
+                "git status",
+                "git diff HEAD",
+                "git commit -m x",
+                "git commit -m pull",
+                "git stash push",
+                "time make check",
+                "make check",
+                "ls",
+            ):
                 self.assertIsNone(self.ask(cmd, agent), f"{agent}: {cmd}")
         self.assertIsNone(self.ask("git status", LEAD))
 
@@ -767,6 +795,15 @@ class TeamGuards(Team):
         self.assertEqual(write(C1, proj / ".claude" / "worktrees" / "w1" / "x"), "deny")  # that is wt/x, not owned
         self.assertEqual(write(C2, wt / "backend" / "a.py"), "deny")  # another contributor owns nothing
         self.assertEqual(write(Q1, wt / "backend" / "a.py"), "deny")  # QA never edits
+
+        def own_all(run):  # even a bad `owns` in the run file opens none of these
+            run["tasks"]["I12"]["owns"] = ["**", ".GitHub/**", ".CLAUDE/**"]
+
+        self.patch(own_all)
+        self.assertIsNone(write(C1, wt / "docs" / "a.md"))
+        for path in (".GitHub/w.yml", ".github/w.yml", ".CLAUDE/x", ".Git/config"):
+            self.assertEqual(write(C1, wt / path), "deny", path)
+            self.assertEqual(write(C1, proj / path), "deny", path)
 
     def test_pr_open_for_an_issue_task_asks_the_user_and_is_denied_to_agents(self):
         for cmd in (

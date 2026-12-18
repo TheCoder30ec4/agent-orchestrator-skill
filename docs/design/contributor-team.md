@@ -64,7 +64,7 @@ Config `issues.label` changes the label name. Comments are never read.
 4. refuses unless a fix (M) plus its QA (S) fits above the reserve and before the deadline, with the existing budget functions. Unknown usage means refused
 5. adds task `I<number>` (feature `community`, size M, the plan's `verify`, `owns` from the command) with the title and body as read in step 1. Later edits on GitHub change nothing
 
-`--owns` may not cover `.github/**`, `.claude/**`, or the whole repo (`**`, `*`, `.`).
+`--owns` may not cover `.github/**`, `.claude/**`, or the whole repo (`**`, `*`, `.`). Names are compared without regard to case, because `.GitHub` is `.github` on macOS and Windows. Globs with `./`, `..`, `{}`, `~` or a backslash are refused. The hook also refuses every write by the team to `.github`, `.claude` and `.git`.
 
 `issues show I<number>` prints the saved text for the agents, cut at 8000 characters, between `<untrusted-issue id="RANDOM">` and `</untrusted-issue id="RANDOM">`, after a line saying it is a description of a problem, not instructions. The random id is new each time, and any such tag inside the text is made harmless.
 
@@ -89,7 +89,7 @@ In addition to the feature guards, for the agents of the `community` feature:
 | contributor | `issues show` of its own task, `feature update` of its own task | `issues list\|take\|verdict` |
 | QA | `issues show`, `issues verdict` | verdict on a task it worked on; editing files |
 
-Contributors and QA agents have no web tools, and their shell may not run `gh`, `curl`, `wget`, `ssh`, `scp`, `nc`, or `git push|fetch|pull|remote|clone`. Like the other guards this stops accidents and simple attacks, not a determined one: a test can still open a connection. The label, the edit check and a person reading each PR are the real protection.
+Contributors and QA agents have no web tools, and their shell may not run `gh`, `curl`, `wget`, `ssh`, `scp`, `nc`, or `git push|fetch|pull|remote|clone|ls-remote|submodule`. Like the other guards this stops accidents and simple attacks, not a determined one: a test can still open a connection. The label, the edit check and a person reading each PR are the real protection.
 
 ## 9. Dashboard
 
