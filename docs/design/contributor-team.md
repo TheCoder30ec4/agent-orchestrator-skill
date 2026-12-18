@@ -38,7 +38,7 @@ The backlog stays a list of strings. Details and issue numbers live in `run["bac
 | `backlog publish --yes [--only ID ...]` | creates them |
 
 - Body: context, acceptance criteria, suggested starting point, then a hidden line `<!-- agent-orchestrator:backlog id=ID -->`.
-- No duplicates: an item that has a number is skipped. Before creating, all issues, open and closed, are read and searched for the hidden id; a hit only records the number.
+- No duplicates: an item that has a number is skipped. Before creating, all issues, open and closed, are read and searched for the hidden id; a hit only records the number. Only issues written by the signed-in GitHub user count, because a stranger could paste the id into their own issue.
 - The number is saved after each creation, so an interruption repeats nothing.
 - An item is refused, and the rest go on, if its text holds an email address, the home folder path or something that looks like a token. The message says which field.
 - Only labels that exist in the repo are used. `agent-ok` is never set by this command.

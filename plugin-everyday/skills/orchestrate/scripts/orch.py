@@ -13,6 +13,7 @@ import argparse
 import contextlib
 import datetime
 import fnmatch
+import hashlib
 import html
 import json
 import math
@@ -3751,15 +3752,349 @@ def cmd_stats(ctx, a):
         print(f"\n{len(lessons.read_text().splitlines())} recorded lesson(s): `orch.py lessons list`")
 
 
+# ----------------------------------------------------- backlog to GitHub issues
+# docs/design/contributor-team.md sections 3 and 4. Backlog and issue text is hostile input:
+# it only travels as JSON on stdin or as a typed argv value, never inside a shell string.
+
+ISSUE_MARK = "<!-- agent-orchestrator:backlog id={} -->"
+ISSUE_MARK_RE = re.compile(r"^<!-- agent-orchestrator:backlog id=([0-9a-f]{12}) -->[ \t]*$", re.M)
+SECRETS = [
+    ("an email address", re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")),
+    ("the home folder path", re.compile(r"(?:/Users|/home)/[^/\s]+|[A-Za-z]:\\Users\\")),
+    (
+        "something that looks like a token",
+        re.compile(
+            r"(?:gh[pousr]_|github_pat_|sk-|xox[abprs]-|AKIA|AIza)[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY"
+            r"|eyJ[\w-]{10,}\.[\w-]{10,}|(?=[\w+=-]*\d)(?=[\w+=-]*[A-Za-z])[\w+=-]{40,}"
+        ),
+    ),
+]
+MAX_FIELD = 4000
+
+
+def backlog_id(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def printable(s, limit=None):
+    s = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", str(s))
+    return s if limit is None or len(s) <= limit else s[: limit - 3] + "..."
+
+
+def secret_in(s):
+    home = str(Path.home())
+    for what, rx in SECRETS:
+        if rx.search(s):
+            return what
+    if len(home) > 3 and home in s:
+        return "the home folder path"
+    return "the reserved agent-orchestrator marker" if "agent-orchestrator:backlog" in s else None
+
+
+def backlog_issue(text, m):
+    """(id, title, body, refusal) for one backlog item; the refusal names the field."""
+    iid = backlog_id(text)
+    fields = [("text", text), ("context", m.get("context", "")), ("start", m.get("start", ""))]
+    fields += [("acceptance", x) for x in m.get("acceptance", [])] + [("label", x) for x in m.get("labels", [])]
+    for name, val in fields:
+        what = secret_in(val)
+        if what:
+            return iid, None, None, f"{name} holds {what}"
+    title = printable(next((ln.strip() for ln in text.splitlines() if ln.strip()), text), 100)
+    parts = [text] if text.strip() != title else []
+    if m.get("context"):
+        parts.append("## Context\n" + m["context"])
+    if m.get("acceptance"):
+        parts.append("## Acceptance criteria\n" + "\n".join(f"- {x}" for x in m["acceptance"]))
+    if m.get("start"):
+        parts.append("## Suggested starting point\n" + m["start"])
+    return iid, title, "\n\n".join(parts + [ISSUE_MARK.format(iid)]), None
+
+
+def gh_pages(path, what):
+    """Every entry of a paginated REST list, or an error: a cut-short read never counts as complete."""
+    out = []
+    for page in range(1, 201):
+        sep = "&" if "?" in path else "?"
+        try:
+            data = json.loads(run_gh(["api", f"{path}{sep}per_page=100&page={page}"]).stdout or "null")
+        except ValueError:
+            data = None
+        if not isinstance(data, list):
+            raise OrchError(f"{what}: unreadable answer from GitHub, nothing was created")
+        out += data
+        if len(data) < 100:
+            return out
+    raise OrchError(f"{what}: more than 20000 entries, not read in full, nothing was created")
+
+
+def gh_repo(ctx, run=None):
+    """owner/repo of the project's GitHub remote, with gh signed in. Does not need git.enabled."""
+    cfg = git_cfg(ctx, run)
+    try:
+        run_gh(["auth", "status"])
+    except OrchError as e:
+        raise OrchError("gh not installed" if "not installed" in str(e) else "gh not authenticated: run gh auth login")
+    return remote_repo(cfg, str(ctx.project))
+
+
+def issues_label(ctx):
+    cfg = ctx.cfg.get("issues")
+    v = cfg.get("label", "agent-ok") if isinstance(cfg, dict) else "agent-ok"
+    if not isinstance(v, str) or not re.fullmatch(r"\w[\w .:/-]{0,49}", v):
+        raise OrchError("config issues.label is not a valid label name")
+    return v
+
+
+def backlog_add(run, a):
+    text = " ".join(a.text).strip()
+    if not text:
+        raise OrchError('backlog add needs text: backlog add "rename the helper"')
+    m = {"context": (a.context or "").strip(), "acceptance": [x.strip() for x in a.acceptance if x.strip()]}
+    m.update(start=(a.start or "").strip(), labels=[x.strip() for x in a.label if x.strip()])
+    for v in [text, m["context"], m["start"], *m["acceptance"], *m["labels"]]:
+        if len(v) > MAX_FIELD:
+            raise OrchError(f"backlog add: a field is longer than {MAX_FIELD} characters")
+    run.setdefault("backlog", []).append(text)
+    m = {k: v for k, v in m.items() if v}
+    if m:
+        run.setdefault("backlog_meta", {})[backlog_id(text)] = m
+
+
+def backlog_publish(ctx, run, a):
+    texts = {backlog_id(t): t for t in run.get("backlog", [])}
+    only = [x.lower() for x in a.only]
+    if [x for x in only if x not in texts]:
+        raise OrchError("backlog publish: unknown id " + ", ".join(x for x in only if x not in texts))
+    meta = run.setdefault("backlog_meta", {})
+    todo = {}
+    for iid, text in texts.items():
+        if only and iid not in only:
+            continue
+        number = (meta.get(iid) or {}).get("issue")
+        if isinstance(number, int):
+            print(f"{iid}: already issue #{number}, skipped")
+            continue
+        _, title, body, why = backlog_issue(text, meta.get(iid) or {})
+        if why:
+            print(f"{iid}: refused, {why}", file=sys.stderr)
+        else:
+            todo[iid] = (title, body)
+    if not todo:
+        return print("nothing to publish")
+    repo = gh_repo(ctx, run)
+    label = issues_label(ctx)
+    have = {
+        x["name"].lower(): x["name"]
+        for x in gh_pages(f"repos/{repo}/labels", "labels")
+        if isinstance(x, dict) and isinstance(x.get("name"), str)
+    }
+    issues = gh_pages(f"repos/{repo}/issues?state=all", "issues")
+    me = run_gh(["api", "user", "--jq", ".login"]).stdout.strip()
+    if not me:
+        raise OrchError("backlog publish: cannot tell who is signed in to gh, nothing was created")
+    # only issues the signed-in user wrote count: a stranger may paste the hidden id into theirs
+    found = {}
+    for i in issues:
+        if not isinstance(i, dict) or "pull_request" in i or type(i.get("number")) is not int:
+            continue
+        user, body = i.get("user"), i.get("body")
+        if isinstance(user, dict) and user.get("login") == me and isinstance(body, str):
+            for fid in ISSUE_MARK_RE.findall(body):
+                found[fid] = min(found.get(fid, i["number"]), i["number"])
+    if not a.yes:
+        print(f"Would create these issues in {repo}. Nothing was changed; add --yes to create them.")
+    for iid, (title, body) in todo.items():
+        if iid in found:
+            print(f"{iid}: found as #{found[iid]}" + (", recorded" if a.yes else ", would only record the number"))
+            if a.yes:
+                meta.setdefault(iid, {})["issue"] = found[iid]
+                ctx.save_run(run)
+            continue
+        want = [x for x in (meta.get(iid) or {}).get("labels", []) if x.lower() not in (label.lower(), "agent-ok")]
+        labels = [have[x.lower()] for x in want if x.lower() in have]
+        if not a.yes:
+            print(f"\nid: {iid}\ntitle: {title}\nlabels: {', '.join(labels) or '(none)'}")
+            skipped = [x for x in want if x.lower() not in have]
+            print(
+                ("not in the repo, dropped: " + ", ".join(skipped) + "\n" if skipped else "")
+                + f"body:\n{printable(body)}\n----"
+            )
+            continue
+        payload = json.dumps({"title": title, "body": body, "labels": labels})
+        r = run_gh(["api", f"repos/{repo}/issues", "--method", "POST", "--input", "-"], input=payload)
+        try:
+            number = json.loads(r.stdout)["number"]
+        except (ValueError, KeyError, TypeError):
+            number = None
+        if type(number) is not int:
+            raise OrchError(
+                f"{iid}: GitHub did not return the issue number; it may exist. Run publish again to find it"
+            )
+        meta.setdefault(iid, {})["issue"] = number
+        ctx.save_run(run)  # after each creation, so an interruption repeats nothing
+        print(f"{iid}: created #{number}")
+
+
 def cmd_backlog(ctx, a):
     run = ctx.load_run(a.run)
+    if a.action != "add" and (a.context or a.acceptance or a.start or a.label):
+        raise OrchError("--context, --acceptance, --start and --label belong to backlog add")
+    if a.action != "publish" and (a.only or a.yes):
+        raise OrchError("--only and --yes belong to backlog publish")
     if a.action == "add":
-        text = " ".join(a.text).strip()
-        if not text:
-            raise OrchError('backlog add needs text: backlog add "rename the helper"')
-        run.setdefault("backlog", []).append(text)
+        backlog_add(run, a)
         ctx.save_run(run)
-    print("\n".join(f"- {x}" for x in run.get("backlog", [])) or "backlog is empty")
+    elif a.action == "publish":
+        return backlog_publish(ctx, run, a)
+    meta = run.get("backlog_meta") or {}
+    num = lambda t: (meta.get(backlog_id(t)) or {}).get("issue")  # noqa: E731
+    print(
+        "\n".join(f"- {x}" + (f" (#{num(x)})" if isinstance(num(x), int) else "") for x in run.get("backlog", []))
+        or "backlog is empty"
+    )
+
+
+# GraphQL read for `issues list` (section 4). Anything missing, null, cut or odd means refused.
+ISSUE_GQL = (
+    "__typename ... on Issue { number title body state lastEditedAt url labels(first: 100) { nodes { name } } "
+    "timelineItems(first: 100, itemTypes: [LABELED_EVENT, UNLABELED_EVENT, RENAMED_TITLE_EVENT]) { "
+    "totalCount pageInfo { hasNextPage } nodes { __typename "
+    "... on LabeledEvent { createdAt label { name } } ... on UnlabeledEvent { createdAt label { name } } "
+    "... on RenamedTitleEvent { createdAt } } } }"
+)
+ISSUES_LIST_Q = (
+    "query($owner:String!,$name:String!,$label:String!,$after:String){repository(owner:$owner,name:$name){"
+    "issues(first:50,states:OPEN,labels:[$label],after:$after){pageInfo{hasNextPage endCursor} nodes{"
+    + ISSUE_GQL
+    + "}}}}"
+)
+ISSUE_ONE_Q = (
+    "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){"
+    "issueOrPullRequest(number:$number){" + ISSUE_GQL + "}}}"
+)
+
+
+def gh_graphql(query, **variables):
+    args = ["api", "graphql", "-f", f"query={query}"]
+    for k, v in variables.items():
+        if v is not None:
+            args += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
+    try:
+        d = json.loads(run_gh(args).stdout)
+    except ValueError:
+        d = None
+    if not isinstance(d, dict) or d.get("errors") or not isinstance(d.get("data"), dict):
+        raise OrchError("issues: GitHub did not give a complete answer")
+    return d["data"]
+
+
+def issue_ts(s):
+    try:
+        return datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+
+
+def issue_refusal(n, label):
+    """Why an issue may not be taken, or "" when it is ready. Doubt always means refused."""
+    if not isinstance(n, dict):
+        return "unreadable data"
+    if n.get("__typename") != "Issue":
+        return "a pull request, not an issue" if n.get("__typename") == "PullRequest" else "unreadable data"
+    if type(n.get("number")) is not int or not isinstance(n.get("title"), str) or not isinstance(n.get("body"), str):
+        return "missing data"
+    if n.get("state") != "OPEN":
+        return "not open"
+    if "lastEditedAt" not in n:
+        return "missing data"
+    labs, tl = n.get("labels"), n.get("timelineItems")
+    if not (isinstance(labs, dict) and isinstance(labs.get("nodes"), list) and isinstance(tl, dict)):
+        return "missing data"
+    names = [x.get("name") if isinstance(x, dict) else None for x in labs["nodes"]]
+    if not all(isinstance(x, str) for x in names):
+        return "unreadable labels"
+    want, evs = label.lower(), tl.get("nodes")
+    if want not in [x.lower() for x in names]:
+        return f"label {label} is not on it now"
+    page = tl.get("pageInfo")
+    if not isinstance(evs, list) or not isinstance(page, dict) or page.get("hasNextPage") is not False:
+        return "timeline cut short"
+    if tl.get("totalCount") != len(evs):
+        return "timeline cut short"
+    marks, renames = [], []
+    for e in evs:
+        ts = issue_ts(e.get("createdAt")) if isinstance(e, dict) else None
+        kind = e.get("__typename") if ts else None
+        name = (e.get("label") or {}).get("name") if kind in ("LabeledEvent", "UnlabeledEvent") else ""
+        if kind not in ("LabeledEvent", "UnlabeledEvent", "RenamedTitleEvent") or not isinstance(name, str):
+            return "unreadable timeline"
+        if kind == "RenamedTitleEvent":
+            renames.append(ts)
+        elif name.lower() == want:
+            marks.append((ts, kind == "LabeledEvent"))
+    if not marks:
+        return "no record of the label being added"
+    last = max(ts for ts, _ in marks)
+    latest = [added for ts, added in marks if ts == last]
+    if len(latest) > 1:
+        return "label events at the same time"
+    if not latest[0]:
+        return "the label was removed"
+    if any(r >= last for r in renames):
+        return "title renamed after the label"
+    if n["lastEditedAt"] is not None:
+        edited = issue_ts(n["lastEditedAt"])
+        if edited is None:
+            return "unreadable edit time"
+        if edited >= last:
+            return "body edited after the label"
+    return ""
+
+
+def issues_open(repo, label):
+    """[(node, refusal)] for every open issue with the label; an incomplete read is an error."""
+    owner, name = repo.split("/", 1)
+    nodes, after = [], None
+    for _ in range(20):
+        conn = (
+            gh_graphql(ISSUES_LIST_Q, owner=owner, name=name, label=label, after=after).get("repository") or {}
+        ).get("issues")
+        page = conn.get("pageInfo") if isinstance(conn, dict) else None
+        if not isinstance(page, dict) or not isinstance(conn.get("nodes"), list):
+            raise OrchError("issues: GitHub did not give a complete answer")
+        nodes += conn["nodes"]
+        if page.get("hasNextPage") is False:
+            return [(n, issue_refusal(n, label)) for n in nodes]
+        after = page.get("endCursor")
+        if page.get("hasNextPage") is not True or not isinstance(after, str):
+            raise OrchError("issues: the list was cut short")
+    raise OrchError("issues: more than 1000 open issues, not read in full")
+
+
+def issue_fetch(repo, number, label):
+    """(node, refusal) for one number, with fresh data."""
+    owner, name = repo.split("/", 1)
+    d = gh_graphql(ISSUE_ONE_Q, owner=owner, name=name, number=number)
+    n = (d.get("repository") or {}).get("issueOrPullRequest")
+    return n, issue_refusal(n, label)
+
+
+def cmd_issues(ctx, a):
+    label = issues_label(ctx)
+    rows = []
+    for n, why in issues_open(gh_repo(ctx), label):
+        ok = isinstance(n, dict)
+        num = n.get("number") if ok and type(n.get("number")) is int else None
+        title = printable(n["title"], 80) if ok and isinstance(n.get("title"), str) else ""
+        rows.append({"number": num, "title": title, "ready": not why, "reason": why or "ready"})
+    if a.json:
+        return out(rows, True)
+    for r in rows:
+        num = "?" if r["number"] is None else r["number"]
+        print(f"#{num} {'ready' if r['ready'] else 'refused: ' + r['reason']}  {r['title']}")
+    if not rows:
+        print(f"no open issues labelled {label}")
 
 
 def cmd_lessons(ctx, a):
@@ -3900,6 +4235,14 @@ def hook_session(ctx, p):
 
 
 # Commands that lift a safeguard: only the user may approve them.
+PUBLISH_YES = re.compile(r"orch\.py.*?\bbacklog\s+publish\b.*?(?:--y|[$`])", re.S)  # on the unquoted command
+
+
+def is_override(cmd):
+    # quotes and backslashes go first, so `--y"es"` or `'backlog' publish` cannot hide it
+    return bool(OVERRIDES.search(cmd) or PUBLISH_YES.search(re.sub(r"[\\'\"]", "", cmd)))
+
+
 OVERRIDES = re.compile(
     r"orch\.py\b[^\n;|&]*?(--accept-unverified|\btask\s+add\b[^\n;|&]*--verify"
     r"|\btask\s+(?:start|add)\b[^\n;|&]*--force|\brun\s+extend\b"
@@ -3956,7 +4299,7 @@ def hook_pretool(ctx, p):
         if reason:
             return hook_output("PreToolUse", permissionDecision="deny", permissionDecisionReason=reason)
     if tool == "Bash":
-        if OVERRIDES.search((p.get("tool_input") or {}).get("command") or ""):
+        if is_override((p.get("tool_input") or {}).get("command") or ""):
             sub_ = bool(p.get("agent_type"))
             return hook_output(
                 "PreToolUse",
@@ -4221,6 +4564,8 @@ GH_TRANSIENT = re.compile(r"HTTP 5\d\d|timed? ?out|connection|reset by peer|unex
 
 
 def gh_read_only(args):
+    if args[:2] == ["api", "graphql"]:  # our reads are `-f query=query...`; nothing else qualifies
+        return "--input" not in args and any(x.startswith("query=query") for x in args)
     if args[:1] == ["api"]:
         return not {"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(args)
     return args[:1] == ["--version"] or args[:2] in (
@@ -6312,10 +6657,20 @@ def build_parser():
     s = sub.add_parser("stats", help="cross-run quality stats and agent lint")
     s.add_argument("--json", action="store_true")
 
-    s = sub.add_parser("backlog", help="findings left for later: add|list")
-    s.add_argument("action", choices=["add", "list"])
+    s = sub.add_parser("backlog", help="findings left for later: add|list|publish (to GitHub issues)")
+    s.add_argument("action", choices=["add", "list", "publish"])
     s.add_argument("text", nargs="*")
     s.add_argument("--run")
+    s.add_argument("--context", help="add: background for the issue")
+    s.add_argument("--acceptance", nargs="+", action="extend", default=[], help="add: acceptance criteria")
+    s.add_argument("--start", help="add: suggested starting point")
+    s.add_argument("--label", nargs="+", action="extend", default=[], help="add: labels")
+    s.add_argument("--only", nargs="+", action="extend", default=[], metavar="ID", help="publish: only these ids")
+    s.add_argument("--yes", action="store_true", help="publish: create the issues (without it nothing changes)")
+
+    s = sub.add_parser("issues", help="open issues carrying the agent-ok label: list")
+    s.add_argument("action", choices=["list"])
+    s.add_argument("--json", action="store_true")
 
     s = sub.add_parser("dashboard", help="write the live HTML page for the active run")
     s.add_argument("--open", action="store_true", help="open it in the browser")
@@ -6419,6 +6774,7 @@ def main(argv=None):
             "stats": cmd_stats,
             "lessons": cmd_lessons,
             "backlog": cmd_backlog,
+            "issues": cmd_issues,
             "dashboard": cmd_dashboard,
             "usage": cmd_usage,
             "feature": cmd_feature,

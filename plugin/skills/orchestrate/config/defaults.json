@@ -36,5 +36,9 @@
     "agent_email_mode": "plus",
     "agent_emails": {},
     "agent_pokemon": {}
+  },
+  "issues": {
+    "label": "agent-ok",
+    "max_per_run": 3
   }
 }
