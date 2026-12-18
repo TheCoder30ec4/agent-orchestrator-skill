@@ -1,6 +1,23 @@
+<div align="center">
+
+<img src="docs/assets/logo.png" alt="agent-orchestrator logo: one central circle connected to five smaller ones" width="112" height="112">
+
 # agent-orchestrator
 
-A Claude Code plugin that turns Claude into a multi-agent orchestrator. You describe a task. Claude sizes the work and designs the **smallest effective team of specialized subagents for that task**. It writes their agent definitions at runtime, plans the work in parallel waves, delegates it, checks every result, and tracks state so a run can resume.
+**Turn Claude Code into a team of specialized agents, planned and checked for each task.**
+
+[![CI](https://github.com/TheCoder30ec4/agent-orchestrator-skill/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TheCoder30ec4/agent-orchestrator-skill/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/TheCoder30ec4/agent-orchestrator-skill?style=flat)](https://github.com/TheCoder30ec4/agent-orchestrator-skill/releases)
+[![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?style=flat)](#requirements)
+[![License: MIT](https://img.shields.io/github/license/TheCoder30ec4/agent-orchestrator-skill?style=flat)](LICENSE)
+[![Good first issues](https://img.shields.io/github/issues-search/TheCoder30ec4/agent-orchestrator-skill?query=is%3Aopen%20label%3A%22good%20first%20issue%22&label=good%20first%20issues&color=7057ff)](https://github.com/TheCoder30ec4/agent-orchestrator-skill/contribute)
+[![GitHub stars](https://img.shields.io/github/stars/TheCoder30ec4/agent-orchestrator-skill?style=social)](https://github.com/TheCoder30ec4/agent-orchestrator-skill/stargazers)
+
+[Install](#install) | [Quick start](#quick-start) | [How it works](#how-it-works) | [Documentation](#documentation) | [Contributing](#contributing)
+
+</div>
+
+You describe a task. Claude sizes the work and designs the **smallest effective team of specialized subagents for that task**. It writes their agent definitions at runtime, plans the work in parallel waves, delegates it, checks every result, and tracks state so a run can resume.
 
 There is no fixed team. A CSV script gets zero or one helper. A full-stack app gets an architect plus API, UI, schema, DevOps and QA agents. A research report gets researchers, a fact-checker and a writer. When no seed role fits, Claude invents a new specialization.
 
@@ -117,6 +134,10 @@ These are guards, not guarantees. A weak `verify` command still passes weak work
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the workflow and what to include in an issue. Everyone taking part must follow the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems privately through the Security tab, not in a public issue.
+
+## Star the project
+
+If this plugin helps you, a [star on GitHub](https://github.com/TheCoder30ec4/agent-orchestrator-skill) helps other people find it.
 
 ## License
 
