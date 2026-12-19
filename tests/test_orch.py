@@ -781,7 +781,7 @@ class ConfigAndCompatTests(Base):
         d = json.loads((SCRIPT.parent.parent / "config/defaults.json").read_text())
         self.assertFalse(d["git"]["enabled"])
         self.assertIs(d["git"]["deploy_requires_approval"], True)
-        self.assertEqual(orch.VERSION, "2.8.0")
+        self.assertEqual(orch.VERSION, "2.9.0")
 
     def test_v1_unchanged_when_git_off(self):
         self.init_run()

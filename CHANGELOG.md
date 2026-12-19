@@ -3,6 +3,15 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.9.0] - not released yet
+
+### Added
+- `backlog publish`: turns backlog items into GitHub issues. Without `--yes` it only prints them; `--yes` asks you, and agents are refused. Publishing twice creates no duplicates, and items that hold an email address, a home folder path or something that looks like a token are refused. `backlog add` takes context, acceptance criteria, a starting point and labels.
+- `issues list`: open issues with the `agent-ok` label. An issue whose title or body was edited after it was labelled is refused until you label it again.
+- A contributor team, off unless the plan has an `issues` block: a `community-lead` with up to two contributors and two QA agents fixes approved issues after the planned work, only while a fix and its check fit the budget and the deadline, at most 3 per run by default.
+- `issues take|show|verdict`. `task done` and `pr open` need a QA pass for an issue task, and a contributor cannot check its own fix. After two failed checks the issue goes to the backlog.
+- Guards for the team: issue text is shown as untrusted text; contributors edit only the files their task owns, never `.github`, `.claude` or `.git`; common network and remote git commands are denied; `pr open` for an issue asks you, and `pr merge` refuses issue tasks.
+
 ## [2.8.0] - not released yet
 
 ### Added

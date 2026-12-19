@@ -109,3 +109,12 @@ Every subagent has its own context window. Set `maxTurns` and `effort` per agent
 | `max_agents` | `12` | Agents plus feature orchestrators must fit |
 
 The environment variable `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, when set to a number below 2, also makes a run flat. A plan with declared `features` always gets plan files, whatever `feature_plans` says. Plan files live in `plans/` in the project root, not under `.claude/`. They are generated: never edit them by hand.
+
+## Contributor team
+
+| Setting | Default | Effect |
+|---|---|---|
+| `issues.label` | `agent-ok` | The label that approves an issue |
+| `issues.max_per_run` | `3` | Most issues taken in one run (1 to 10). The plan's `issues.max_per_run` overrides it |
+
+The plan block `issues` (`enabled`, `max_per_run`, `verify`) turns the team on. See [usage](usage.md#approved-issues-and-the-contributor-team).

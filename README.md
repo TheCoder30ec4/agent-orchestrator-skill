@@ -112,6 +112,10 @@ Final report  (orch.py status --full → report.md, run close)
 
 The orchestrator is the main session, not a separate agent. Only the main session can talk to you and approve plans. Agents do not talk to each other. They report to the orchestrator. See [architecture](docs/architecture.md) for the details.
 
+## Approved issues
+
+Optionally, a plan can add a small team that fixes GitHub issues you labelled `agent-ok`, after the planned work, and backlog items can be published as issues. You approve each pull request and merge it yourself. See [usage](docs/usage.md#approved-issues-and-the-contributor-team).
+
 ## Features and the hierarchy
 
 For work with several separate deliverables, the plan is split into features, each with a goal, acceptance criteria and its own agents. One feature orchestrator runs and checks each feature, so the main session stays lean.
