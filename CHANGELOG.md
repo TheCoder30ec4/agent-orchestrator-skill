@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - Token counts per task: a retried task now counts the tokens of all its attempts, and an agent that works on two tasks has its tokens split between them by time. The run total is unchanged.
+- Token counts skip a transcript message that lacks one of the four usage fields, so a changed transcript format shows "unavailable" instead of a wrong total. Sample transcripts in `tests/fixtures/transcripts/` are checked by the tests.
 
 ## [2.8.0] - not released yet
 

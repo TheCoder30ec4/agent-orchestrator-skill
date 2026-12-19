@@ -1744,7 +1744,10 @@ def read_new_usage(path, state, since, budget=20_000_000):
             usage, mid = o["message"]["usage"], o["message"].get("id")
             if str(o.get("timestamp", ""))[:19] < since:
                 continue
-            counts = {k: int(usage.get(v) or 0) for k, v in TOKEN_KEYS.items()}
+            # a renamed field would give a total from the other fields: skip the message instead
+            if any(usage.get(v) is None for v in TOKEN_KEYS.values()):
+                continue
+            counts = {k: int(usage[v]) for k, v in TOKEN_KEYS.items()}
             minute = str(o.get("timestamp", ""))[:16]
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
