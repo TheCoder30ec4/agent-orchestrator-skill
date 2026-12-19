@@ -132,7 +132,7 @@ A plan without `features` works as before. With the dev plugin, config `feature_
 
 ## Live dashboard
 
-Each run writes `.claude/orchestrator/dashboard.html`. It shows the session limit, deadline, progress, tokens, what is running, the plan, the backlog and problems. For a run with features it has a section per feature: the feature on top, its agents in the middle (click an agent to see what it is working on) and its plan at the bottom. Open it once and it refreshes itself.
+Each run writes `.claude/orchestrator/dashboard.html`. It shows the session limit, deadline, progress, tokens, what is running, the plan, the backlog and problems. For a run with features it has a section per feature: the feature on top, its agents in the middle (click an agent to see what it is working on) and its plan at the bottom. Open it once and it updates itself every 3 seconds, without reloading the page.
 
 ```bash
 python3 plugin/skills/orchestrate/scripts/orch.py dashboard --open

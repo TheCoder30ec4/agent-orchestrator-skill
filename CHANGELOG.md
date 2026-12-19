@@ -3,6 +3,11 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- The dashboard updates every 3 seconds without reloading the page, so scroll position, open agents, focus and text selection are kept. It reads `dashboard-data.js` next to the page, which works from `file://` with no network request. If the update fails, the page reloads as before.
+
 ## [2.9.0] - not released yet
 
 ### Added

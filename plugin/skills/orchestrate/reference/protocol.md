@@ -219,6 +219,7 @@ These are estimates and guards, not enforced token limits.
 ├── registry.json             # generated agents: scope, run, spec, status, history
 ├── config.json               # optional project overrides of config/defaults.json
 ├── dashboard.html            # live page
+├── dashboard-data.js         # the page's latest HTML, read by the page every 3 s
 ├── roles.json                # optional project-specific seed roles
 └── runs/<run-id>/
     ├── run.json              # team, tasks, statuses, attempts, reports (atomic writes)
