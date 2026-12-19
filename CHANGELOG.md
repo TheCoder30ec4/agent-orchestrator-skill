@@ -12,6 +12,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `issues take|show|verdict`. `task done` and `pr open` need a QA pass for an issue task, and a contributor cannot check its own fix. After two failed checks the issue goes to the backlog.
 - Guards for the team: issue text is shown as untrusted text; contributors edit only the files their task owns, never `.github`, `.claude` or `.git`; common network and remote git commands are denied; `pr open` for an issue asks you, and `pr merge` refuses issue tasks.
 
+### Fixed
+- Token counts per task: a retried task now counts the tokens of all its attempts, and an agent that works on two tasks has its tokens split between them by time. The run total is unchanged.
+
 ## [2.8.0] - not released yet
 
 ### Added
