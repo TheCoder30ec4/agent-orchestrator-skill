@@ -3,12 +3,7 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
-
-### Changed
-- The dashboard updates every 3 seconds without reloading the page, so scroll position, open agents, focus and text selection are kept. It reads `dashboard-data.js` next to the page, which works from `file://` with no network request. If the update fails, the page reloads as before.
-
-## [2.9.0] - not released yet
+## [2.9.0] - 2026-12-19
 
 ### Added
 - `backlog publish`: turns backlog items into GitHub issues. Without `--yes` it only prints them; `--yes` asks you, and agents are refused. Publishing twice creates no duplicates, and items that hold an email address, a home folder path or something that looks like a token are refused. `backlog add` takes context, acceptance criteria, a starting point and labels.
@@ -17,11 +12,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `issues take|show|verdict`. `task done` and `pr open` need a QA pass for an issue task, and a contributor cannot check its own fix. After two failed checks the issue goes to the backlog.
 - Guards for the team: issue text is shown as untrusted text; contributors edit only the files their task owns, never `.github`, `.claude` or `.git`; common network and remote git commands are denied; `pr open` for an issue asks you, and `pr merge` refuses issue tasks.
 
+### Changed
+- The dashboard updates every 3 seconds without reloading the page, so scroll position, open agents, focus and text selection are kept. It reads `dashboard-data.js` next to the page, which works from `file://` with no network request. If the update fails, the page reloads as before.
+
 ### Fixed
 - Token counts per task: a retried task now counts the tokens of all its attempts, and an agent that works on two tasks has its tokens split between them by time. The run total is unchanged.
 - Token counts skip a transcript message that lacks one of the four usage fields, so a changed transcript format shows "unavailable" instead of a wrong total. Sample transcripts in `tests/fixtures/transcripts/` are checked by the tests.
 
-## [2.8.0] - not released yet
+## [2.8.0] - 2026-12-19
 
 ### Added
 - Features: a plan may declare `features` (goal, scope, non_goals, depends_on, acceptance, verify, risks), and tasks name their `feature`. A feature can have many agents.
@@ -210,7 +208,8 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.7.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.9.0...HEAD
+[2.9.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.7.0...v2.9.0
 [2.7.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.4.1...v2.5.0
