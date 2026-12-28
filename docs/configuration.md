@@ -44,7 +44,7 @@ Global files:
 - `<project>/.claude/orchestrator/roles.json`: project-specific seed roles.
 - `python3 install.py plugin --scope project` records the plugin in `.claude/settings.json`, so the whole team gets it.
 - Run `orch.py init` once to create `.claude/agents/` before your first session. Generated agents are then hot-loaded and do not need the [fallback](architecture.md#agent-generation).
-- Add `.claude/orchestrator/runs/` to `.gitignore` if you do not want run history in git.
+- Run state is not committed: the tool writes `.claude/orchestrator/.gitignore`, which leaves only `config.json` and `roles.json` visible to git. Edit that file to keep run history in git; it is never overwritten. `.claude/agents/.gitignore` hides only a run's temporary `orch-*.md` agents.
 
 ## Custom roles
 

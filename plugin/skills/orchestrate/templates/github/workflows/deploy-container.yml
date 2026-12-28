@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: __ORCH_ENVIRONMENT__
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
       - uses: superfly/flyctl-actions/setup-flyctl@1.5
         if: ${{ '__ORCH_CONTAINER_HOST__' == 'fly' }}
       - name: Deploy (fly)
@@ -21,7 +21,7 @@ jobs:
       - name: Deploy (render)
         if: ${{ '__ORCH_CONTAINER_HOST__' == 'render' }}
         run: curl -fsS -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
-      - uses: actions/setup-node@v4.1.0
+      - uses: actions/setup-node@v7.2.0
         if: ${{ '__ORCH_CONTAINER_HOST__' == 'railway' }}
         with:
           node-version: "20"

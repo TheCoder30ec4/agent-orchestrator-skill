@@ -13,12 +13,13 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: aws-actions/configure-aws-credentials@v4.0.2
+      - uses: actions/checkout@v7.0.1
+      - uses: aws-actions/configure-aws-credentials@v6.3.2
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
       - name: Deploy
-        run: __ORCH_DEPLOY_CMD__
+        run: |
+          __ORCH_DEPLOY_CMD__
       - name: Smoke test
         run: curl -fsS --retry 5 --retry-delay 10 __ORCH_SMOKE_URL__

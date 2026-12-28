@@ -10,10 +10,13 @@ jobs:
     name: ci
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@v7.0.1
       - name: Install
-        run: __ORCH_INSTALL_CMD__
+        run: |
+          __ORCH_INSTALL_CMD__
       - name: Build
-        run: __ORCH_BUILD_CMD__
+        run: |
+          __ORCH_BUILD_CMD__
       - name: Test
-        run: __ORCH_TEST_CMD__
+        run: |
+          __ORCH_TEST_CMD__

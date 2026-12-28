@@ -35,7 +35,7 @@ import webbrowser
 import zlib
 from pathlib import Path
 
-VERSION = "2.9.0"
+VERSION = "2.10.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = SKILL_DIR.parent.name == "skills" and (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists()
 
@@ -334,10 +334,11 @@ def project_rel(project, path):
 
 
 def find_project(start=None):
-    env = os.environ.get("ORCH_PROJECT_DIR") or os.environ.get("CLAUDE_PROJECT_DIR")
-    if env:
-        return Path(env).resolve()
-    p = Path(start or os.getcwd()).resolve()
+    if os.environ.get("ORCH_PROJECT_DIR"):
+        return Path(os.environ["ORCH_PROJECT_DIR"]).resolve()
+    # hooks get CLAUDE_PROJECT_DIR, commands do not: search upwards from it too, or a session started in a
+    # subfolder keeps its run at the git root while the hooks look in the subfolder and guard nothing
+    p = Path(os.environ.get("CLAUDE_PROJECT_DIR") or start or os.getcwd()).resolve()
     home = Path.home().resolve()
     for d in [p, *p.parents]:
         if d == home:
@@ -403,8 +404,22 @@ class Ctx:
             raise OrchError(f"run '{rid}' not found")
         return run
 
+    def ignore_state(self):
+        """Keep run state out of the user's commits (`git add -A`); shared config files stay visible."""
+        path = self.orch / ".gitignore"
+        if not path.exists():
+            self.orch.mkdir(parents=True, exist_ok=True)
+            path.write_text("# written by agent-orchestrator\n*\n!config.json\n!roles.json\n")
+
+    def ignore_run_agents(self):
+        """Run agents are temporary: keep them out of commits, and leave the user's own agents visible."""
+        path = self.agents_dir("project") / ".gitignore"
+        if not path.exists():
+            path.write_text("# written by agent-orchestrator\n/orch-*.md\n/.gitignore\n")
+
     def save_run(self, run):
         run["updated"] = now()
+        self.ignore_state()
         write_json(self.run_dir(run["id"]) / "run.json", run, backup=True)
 
     def log(self, rid, event, **data):
@@ -412,6 +427,17 @@ class Ctx:
         d.mkdir(parents=True, exist_ok=True)
         with open(d / "events.jsonl", "a") as f:
             f.write(json.dumps({"ts": now(), "event": event, **data}) + "\n")
+
+    def all_runs(self):
+        """Every readable run; a damaged one is reported and skipped, so it cannot hide the others."""
+        for p in sorted(self.runs().glob("*/run.json")):
+            try:
+                run = read_json(p)
+            except (OrchError, OSError, UnicodeDecodeError) as err:
+                print(f"warning: skipped: {err}", file=sys.stderr)
+                continue
+            if isinstance(run, dict) and "id" in run and "tasks" in run:
+                yield run
 
     # registry
     def registry(self, scope):
@@ -573,6 +599,11 @@ def lint_text(label, text):
     return [f"{label}: vague wording {m.group(0)!r} — say exactly what to do"] if m else []
 
 
+def bad_globs(globs):
+    """Globs that never match, because paths are compared relative to the project."""
+    return [g for g in globs or [] if g.startswith(("/", "~", "./")) or ".." in g.split("/")]
+
+
 def validate_spec(spec, cfg):
     errs, warns = [], []
     for key in ("name", "description", "objective"):
@@ -594,6 +625,9 @@ def validate_spec(spec, cfg):
     base = spec["name"]
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", base):
         errs.append(f"agent name {base!r}: lowercase letters, digits, hyphens (max 41)")
+    for key in ("owns", "must_not_modify"):
+        for g in bad_globs(spec.get(key)):
+            errs.append(f"{key} {g!r}: write it relative to the project, without a leading ./, / or ~ and without ..")
     clash = set(spec.get("owns", [])) & set(spec.get("must_not_modify", []))
     if clash:
         errs.append(f"owns and must_not_modify both contain {sorted(clash)}")
@@ -723,8 +757,14 @@ def is_ours(path):
         return False
 
 
-def create_agents(ctx, specs, scope="run", rid=None, force=False, slugs=None):
-    """Validate a batch of specs as a unit; write nothing unless all pass."""
+def spawn_depth():
+    """CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH, or Claude Code's default of 3 when unset, empty or not a number."""
+    env = os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "").strip()
+    return int(env) if env.isdigit() else 3
+
+
+def create_agents(ctx, specs, scope="run", rid=None, force=False, slugs=None, check=False):
+    """Validate a batch of specs as a unit; write nothing unless all pass (and nothing at all with check)."""
     if scope == "run" and not rid:
         raise OrchError("scope 'run' needs a run id (--run)")
     if scope not in ("run", "project", "user"):
@@ -749,7 +789,7 @@ def create_agents(ctx, specs, scope="run", rid=None, force=False, slugs=None):
         raise OrchError("invalid agent specs:\n  " + "\n  ".join(errs))
     # hierarchy depth (main session = 0, its direct agents = 1)
     by = {s["name"]: s for s in specs}
-    depth_cap = min(int(ctx.cfg.get("max_depth", 2)), int(os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", 3)))
+    depth_cap = min(int(ctx.cfg.get("max_depth", 2)), spawn_depth())
     for s in specs:
         d, cur, seen = 1, s, set()
         while cur.get("parent"):
@@ -786,7 +826,11 @@ def create_agents(ctx, specs, scope="run", rid=None, force=False, slugs=None):
         if e:
             raise OrchError(f"{name}: generated frontmatter invalid: {e}")
         out.append((s, name, path, text))
+    if check:
+        return [], warns, names
     adir.mkdir(parents=True, exist_ok=True)
+    if scope == "run":
+        ctx.ignore_run_agents()
     reg_scope = "user" if scope == "user" else "project"
     reg = ctx.registry(reg_scope)
     for s, name, path, text in out:
@@ -847,6 +891,34 @@ def ownership_overlaps(owners):
 # ---------------------------------------------------------------------- plans
 
 
+def plan_shape(plan):
+    """Type errors in a hand-written plan, so the rest of the code can rely on its shape."""
+    errs, tasks, agents = [], plan["tasks"], plan["team"]["agents"]
+    if not isinstance(tasks, list) or not tasks:
+        errs.append("plan: tasks must be a non-empty list")
+    if not isinstance(agents, list):
+        errs.append("plan: team.agents must be a list")
+    for i, x in enumerate(agents if isinstance(agents, list) else [], 1):
+        if not (isinstance(x, dict) and isinstance(x.get("name"), str) and x["name"]):
+            errs.append(f"agent #{i}: must be an object with a name")
+    for i, t in enumerate(tasks if isinstance(tasks, list) else [], 1):
+        if not isinstance(t, dict):
+            errs.append(f"task #{i}: must be an object")
+            continue
+        for k in [k for k in TASK_KEYS if k in t and t[k] is None]:
+            del t[k]  # null means "not set"
+        label = f"task {t.get('id') or f'#{i}'}"
+        for k in ("id", "title", "agent", "description"):
+            if k in t and not isinstance(t[k], str):
+                errs.append(f"{label}: {k} must be text")
+        for k in ("depends_on", "owns", "acceptance"):
+            if k in t and not (isinstance(t[k], list) and all(isinstance(x, str) for x in t[k])):
+                errs.append(f"{label}: {k} must be a list of text")
+        if "weight" in t and (isinstance(t["weight"], bool) or not isinstance(t["weight"], (int, float))):
+            errs.append(f"{label}: weight must be a number")
+    return errs
+
+
 def extract_plan(text):
     """Accept raw JSON or markdown with a ```json orch-plan fenced block."""
     m = re.search(r"```(?:json)?\s*orch-plan\s*\n(.*?)\n```", text, re.S)
@@ -858,7 +930,10 @@ def extract_plan(text):
     if not isinstance(plan, dict) or "tasks" not in plan:
         raise OrchError("plan must be an object with 'tasks' (and usually 'team')")
     team = plan.get("team") or {}
-    plan["team"] = {"agents": team.get("agents", []) if isinstance(team, dict) else team}
+    plan["team"] = {"agents": (team.get("agents") or []) if isinstance(team, dict) else team}
+    errs = plan_shape(plan)
+    if errs:
+        raise OrchError("invalid plan:\n  " + "\n  ".join(errs))
     return plan
 
 
@@ -924,6 +999,8 @@ def analyze_plan(tasks, agent_owns, cfg):
         agent = t.get("agent")
         if agent != "orchestrator" and agent not in agent_owns:
             errs.append(f"{tid}: agent {agent!r} is not in the team (or use 'orchestrator')")
+        for g in bad_globs(t.get("owns")):
+            errs.append(f"{tid}: owns {g!r}: write it relative to the project, without a leading ./, / or ~ or ..")
     for tid, t in ids.items():
         for d in t.get("depends_on", []):
             if d not in ids:
@@ -1012,14 +1089,49 @@ def text_list(v):
 
 def flat_reason(ctx):
     """Why feature orchestrators cannot be created (a subagent cannot start subagents), or None."""
-    env = os.environ.get("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", "")
     if int(ctx.cfg.get("max_depth", 2)) < 2:
         return f"max_depth is {ctx.cfg.get('max_depth')}: an orchestrator cannot start agents of its own (needs 2)"
-    if env.strip().isdigit() and int(env) < 2:
-        return (
-            f"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH is {env}: an orchestrator cannot start agents of its own (needs 2)"
-        )
+    if spawn_depth() < 2:
+        env = f"CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH is {spawn_depth()}"
+        return f"{env}: an orchestrator cannot start agents of its own (needs 2)"
     return None
+
+
+def feature_overlaps(tasks, agent_owns, tmap, reach):
+    """Features that do not depend on each other run at the same time, so none of their tasks may share files,
+    even in different waves (analyze_plan compares only tasks of one wave)."""
+    by, errs = {t.get("id"): t for t in tasks}, []
+
+    def before(tid):
+        seen, todo = set(), [tid]
+        while todo:
+            for d in (by.get(todo.pop()) or {}).get("depends_on", []):
+                if d not in seen:
+                    seen.add(d)
+                    todo.append(d)
+        return seen
+
+    earlier = {k: before(k) for k in by}
+    for i, a in enumerate(tasks):
+        for b in tasks[i + 1 :]:
+            x, y, fx, fy = a.get("id"), b.get("id"), tmap.get(a.get("id")), tmap.get(b.get("id"))
+            if not fx or not fy or fx == fy or fx in reach[fy] or fy in reach[fx] or x in earlier[y] or y in earlier[x]:
+                continue
+            shared = next(
+                (
+                    (ga, gb)
+                    for ga in a.get("owns") or agent_owns.get(a.get("agent"), [])
+                    for gb in b.get("owns") or agent_owns.get(b.get("agent"), [])
+                    if globs_overlap(ga, gb)
+                ),
+                None,
+            )
+            if shared:
+                errs.append(
+                    f"{x} ({fx}) and {y} ({fy}) both own `{shared[0]}`/`{shared[1]}` and their features run in "
+                    "parallel: split ownership or add a depends_on between the features"
+                )
+    return errs
 
 
 def feature_rules(ctx, plan, agents, rid=None):
@@ -1101,6 +1213,7 @@ def feature_rules(ctx, plan, agents, rid=None):
                 other = tmap.get(d) if isinstance(d, str) else None
                 if mine and other and other != mine and other not in reach[mine]:
                     errs.append(f"{t.get('id')}: depends on {d} of feature {other}, which {mine} does not depend on")
+        errs += feature_overlaps(tasks, {a.get("name"): a.get("owns") or [] for a in agents}, tmap, reach)
         cap = int(ctx.cfg.get("max_agents", 12))
         if good and not flat_reason(ctx) and len(agents) + len(good) > cap:
             errs.append(f"{len(agents)} agents plus {len(good)} feature orchestrators is above max_agents ({cap})")
@@ -2475,7 +2588,8 @@ def new_run_id(title):
     return f"{slug}-{uuid.uuid4().hex[:4]}"
 
 
-def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours=None, left=None):
+def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours=None, left=None, check=False):
+    """Create a run. check=True only raises what would stop it and returns before anything is written."""
     title = title or plan.get("title") or "untitled"
     rid = rid or new_run_id(title)
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,20}", rid):
@@ -2483,7 +2597,7 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours
     if ctx.run_dir(rid).exists():
         raise OrchError(f"run {rid} already exists")
     active = ctx.active_id()
-    if active and not force:
+    if active and not force and not check:
         r = read_json(ctx.run_dir(active) / "run.json", {})
         if r.get("status") == "active":
             raise OrchError(
@@ -2554,7 +2668,9 @@ def init_run(ctx, plan, title=None, rid=None, plan_file=None, force=False, hours
                     x["parent"] = lead["name"]
             agents.append(lead)
             leads[COMMUNITY] = lead["name"]
-    created, warns, names = create_agents(ctx, agents, "run", rid, slugs=slugs) if agents else ([], [], {})
+    created, warns, names = create_agents(ctx, agents, "run", rid, slugs=slugs, check=check) if agents else ([], [], {})
+    if check:
+        return None, warns
     run = {
         "id": rid,
         "title": title,
@@ -3018,21 +3134,32 @@ def spawn_events(ctx, rid):
 
 
 def hook_errors(ctx, last=3):
+    """The latest errors of the last day: an old one, long fixed, must not be reported in every later run."""
     try:
-        return (ctx.orch / "hook_errors.log").read_text().splitlines()[-last:]
+        lines = (ctx.orch / "hook_errors.log").read_text(errors="replace").splitlines()[-last:]
     except OSError:
         return []
+    oldest = utc_minute(time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 86400)))
+    return [x for x in lines if (utc_minute(x.split(" ", 1)[0]) or "~") >= oldest]
+
+
+def log_hook_error(ctx, what, err):
+    try:
+        with open(ctx.orch / "hook_errors.log", "a") as f:
+            f.write(f"{now()} {what}: {err!r}\n")
+    except OSError:
+        pass
 
 
 def status_text(ctx, run, full=False):
     view = task_view(run)
     total = len(view)
-    done = sum(1 for s in view.values() if s in ("done", "skipped"))
+    done, skipped = (sum(s == x for s in view.values()) for x in ("done", "skipped"))
     pct = int(100 * done / total) if total else 100
     starts, stops = spawn_events(ctx, run["id"])
     out = [
         f"PROJECT: {run['title']}   (run {run['id']}, {run['status'].upper()})",
-        f"Progress: {done}/{total} tasks ({pct}%)   "
+        f"Progress: {done}/{total} tasks ({pct}%)" + (f", {skipped} skipped" if skipped else "") + "   "
         f"Verified subagent spawns (hook log): {len(starts)} started, {len(stops)} finished",
         clock_status(ctx, run),
         "",
@@ -3310,6 +3437,7 @@ def cmd_doctor(ctx, a):
 def cmd_init(ctx, a):
     for d in (ctx.runs(), ctx.project / ".claude" / "agents"):
         d.mkdir(parents=True, exist_ok=True)
+    ctx.ignore_state()
     print(f"initialized {ctx.orch} and {ctx.project / '.claude' / 'agents'}")
     print(
         "note: if .claude/agents/ did not exist when this session started, generated agents "
@@ -3437,11 +3565,19 @@ def cmd_team(ctx, a):
     data = json.loads(load_input(a.spec))
     specs = data["agents"] if isinstance(data, dict) else data
     rid = a.run or ctx.active_id()
+    run = ctx.load_run(rid) if rid and ctx.run_dir(rid).exists() else None
+    specs = [resolve_spec(ctx, s) for s in specs]
+    for s in specs:
+        s["maxTurns"] = s.get("maxTurns") or MAX_TURNS["M"]
+    if run:
+        new = {s.get("name") for s in specs}
+        rest = [x for x in run["team"]["agents"] if x["name"] not in new]
+        cap = int(ctx.cfg.get("max_agents", 12))
+        if len(rest) + len(specs) > cap:
+            raise OrchError(f"the run would have {len(rest) + len(specs)} agents; max_agents is {cap}")
     created, warns, names = create_agents(ctx, specs, "run", rid, a.force)
-    if rid and ctx.run_dir(rid).exists():
-        run = ctx.load_run(rid)
-        known = {x["name"] for x in run["team"]["agents"]}
-        run["team"]["agents"] += [resolve_spec(ctx, s) for s in specs if s["name"] not in known]
+    if run:
+        run["team"]["agents"] = rest + specs  # --force replaces a spec: ownership checks read this copy
         run["names"].update(names)
         ctx.save_run(run)
         write_json(ctx.run_dir(rid) / "team.json", run["team"])
@@ -3488,6 +3624,11 @@ def cmd_plan(ctx, a):
             and not any(s.get("extends") == "reviewer" for s in agents)
         ):
             an["warnings"].append("git.enabled but no reviewer in team")
+    if not an["errors"] and a.file and not a.run:
+        try:  # everything `run init` would refuse must show before the user approves the plan
+            init_run(ctx, extract_plan(load_text), check=True)
+        except OrchError as err:
+            an["errors"].append(str(err))
     if not an["errors"] and a.file and not a.run and a.hours != 0:
         sched = plan_schedule(ctx, plan["tasks"], agents, [k for w in an["waves"] for k in w], a.hours, a.left)
         an["errors"] += sched["errors"]
@@ -3511,7 +3652,8 @@ def cmd_plan(ctx, a):
         if a.mermaid and not an["errors"]:
             print("\n```mermaid\nflowchart LR")
             for t in plan["tasks"]:
-                print(f'  {t["id"].replace(".", "_").replace("-", "_")}["{t["id"]}: {t["title"]} ({t["agent"]})"]')
+                title = t["title"].replace('"', "#quot;")  # a quote would end the label
+                print(f'  {t["id"].replace(".", "_").replace("-", "_")}["{t["id"]}: {title} ({t["agent"]})"]')
                 for d in t.get("depends_on", []):
                     print(
                         f"  {d.replace('.', '_').replace('-', '_')} --> {t['id'].replace('.', '_').replace('-', '_')}"
@@ -3549,6 +3691,12 @@ def cmd_run(ctx, a):
             print(f"preflight: {problem}")
     elif a.action == "close":
         run = ctx.load_run(a.run)
+        left = [k for k, t in run["tasks"].items() if t["status"] != "done" and not exhausted_or_dropped(t)]
+        if left and a.status == "completed":
+            raise OrchError(
+                f"not completed: {', '.join(left)} can still be done. Finish or `task skip` them, "
+                "or close with --status aborted|failed"
+            )
         removed = []
         if not a.keep_agents:
             reg = ctx.registry("project")
@@ -3576,10 +3724,9 @@ def cmd_run(ctx, a):
             print("removed temporary agents: " + ", ".join(removed))
     elif a.action == "list":
         active = ctx.active_id()
-        for d in sorted(ctx.runs().glob("*/run.json")) if ctx.runs().exists() else []:
-            r = read_json(d, {})
+        for r in ctx.all_runs():
             v = task_view(r)
-            done = sum(1 for s in v.values() if s in ("done", "skipped"))
+            done = sum(s == "done" for s in v.values())
             print(
                 f"{'*' if r['id'] == active else ' '} {r['id']:<16} {r['status']:<10} "
                 f"{done}/{len(v)} tasks  {r['title']}"
@@ -3593,11 +3740,16 @@ def cmd_run(ctx, a):
             t = run["tasks"][k]
             t.update(status="pending", cut=None, finished=None)
             t["history"].append({"ts": now(), "event": "restored by run extend"})
+            f = (run.get("features") or {}).get(t.get("feature")) or {}
+            if f.get("status") == "partial":  # closed without this task: open it again
+                f.update(status="in_progress", finished=None)
         run["backlog"] = [x for x in run.get("backlog", []) if x.split(" ", 1)[0] not in restored]
         ctx.save_run(run)
         ctx.log(run["id"], "run_extend", restored=restored)
         print(f"run {run['id']} extended; restored: {', '.join(restored) or '-'}\n{clock_status(ctx, run)}")
     elif a.action == "activate":
+        if not a.run:
+            raise OrchError("run activate needs --run ID (see `run list`)")
         ctx.load_run(a.run)
         ctx.set_active(a.run)
         print(f"active run: {a.run}")
@@ -3617,8 +3769,18 @@ def cmd_task(ctx, a):
                 raise OrchError(
                     f"this run already added its {clock_['max_added']} extra tasks: use `backlog add` and tell the user"
                 )
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", a.id):
+            raise OrchError(f"task id {a.id!r}: use letters, digits, dots, hyphens and underscores")
         if a.id in run["tasks"]:
             raise OrchError(f"task {a.id} already exists")
+        if bad_globs(a.owns):
+            raise OrchError(f"--owns must be relative to the project: {', '.join(bad_globs(a.owns))}")
+        if a.feature:
+            f = (run.get("features") or {}).get(a.feature)
+            if not f or a.feature == COMMUNITY:
+                raise OrchError(f"unknown feature {a.feature!r}")
+            if f.get("status") in ("done", "partial"):
+                raise OrchError(f"feature {a.feature} is closed: add the task without --feature and run it yourself")
         nt = norm_title(a.title)
         dup = [k for k, t in run["tasks"].items() if norm_title(t["title"]) == nt]
         if dup:
@@ -3647,7 +3809,7 @@ def cmd_task(ctx, a):
             a.priority,
             a.minutes,
         )
-        run["tasks"][a.id].update(added=True, blocker=a.blocker)
+        run["tasks"][a.id].update(added=True, blocker=a.blocker, feature=a.feature)
         run["tasks"][a.id]["history"].append({"ts": now(), "event": "added"})
         run["order"].append(a.id)
         ctx.save_run(run)
@@ -3801,7 +3963,9 @@ def cmd_task(ctx, a):
                     for f in files
                     if isinstance(f, str)
                     and f not in plan_files(run)
-                    and not owned_by(os.path.relpath(f, ctx.project) if os.path.isabs(f) else f, globs)
+                    and not owned_by(
+                        (project_rel(ctx.project, Path(f).resolve()) or f) if os.path.isabs(f) else f, globs
+                    )
                 ]
                 if outside:
                     w = f"files outside {t['agent']}'s ownership: {', '.join(outside)}"
@@ -3817,6 +3981,8 @@ def cmd_task(ctx, a):
         nxt = [k for k, v in task_view(run).items() if v == "ready"]
         msg += f"\nready now: {', '.join(nxt) or '-'}"
     elif a.action == "fail":
+        if exhausted_or_dropped(t):
+            raise OrchError(f"{a.id} is already closed ({t['status']}) and in the backlog")
         t.update(status="failed", finished=now())
         t["history"].append({"ts": now(), "event": "failed", "note": a.reason or ""})
         record_history(ctx, run, t["agent"], a.id, "failed")
@@ -3837,6 +4003,8 @@ def cmd_task(ctx, a):
         t["history"].append({"ts": now(), "event": "retry", "note": a.reason or ""})
         msg = f"{a.id} reset to pending (attempts so far {t['attempts']}/{limit})"
     elif a.action == "skip":
+        if t["status"] in ("done", "skipped"):
+            raise OrchError(f"{a.id} is already {t['status']}")
         t.update(status="skipped", finished=now())
         t["history"].append({"ts": now(), "event": "skipped", "note": a.reason or ""})
         dropped = drop_dependents(run, a.id, f"skipped: {a.reason or 'no reason given'}")
@@ -3876,8 +4044,7 @@ def cmd_status(ctx, a):
 
 def cmd_stats(ctx, a):
     roles = {}
-    for p in sorted(ctx.runs().glob("*/run.json")) if ctx.runs().exists() else []:
-        r = read_json(p, {})
+    for r in ctx.all_runs():
         role_of = {x["name"]: x.get("extends") or x["name"] for x in r.get("team", {}).get("agents", [])}
         for t in r.get("tasks", {}).values():
             key = role_of.get(t["agent"], t["agent"])
@@ -4250,7 +4417,8 @@ SHOW_NOTE = (
 NET_PROGRAMS = {"gh", "curl", "wget", "ssh", "scp", "nc"}
 NET_GIT = {"push", "fetch", "pull", "remote", "clone", "ls-remote", "submodule"}
 PROTECTED_DIRS = {".github": "workflows/ci.yml", ".claude": "settings.json", ".git": "config"}
-WRAPPERS = {"sudo", "command", "env", "exec", "time", "nohup", "xargs", "busybox", "{"}
+WRAPPERS = {"sudo", "command", "env", "exec", "time", "timeout", "nice", "nohup", "xargs", "busybox", "{", "!"}
+WRAPPERS |= {"if", "then", "elif", "else", "while", "until", "do"}  # a command follows these too
 MAX_SHOWN = 8000
 
 
@@ -4566,7 +4734,13 @@ def cmd_lessons(ctx, a):
             f.write(json.dumps({"ts": now(), "tags": a.tag, "project": str(ctx.project), "lesson": text}) + "\n")
         print("lesson recorded")
     else:
-        rows = [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+        rows = []
+        for line in p.read_text(errors="replace").splitlines() if p.exists() else []:
+            try:
+                row = json.loads(line)
+                rows += [row] if isinstance(row, dict) and "lesson" in row else []
+            except ValueError:
+                print(f"warning: skipped a damaged line in {p}", file=sys.stderr)
         if a.tag:
             rows = [r for r in rows if set(a.tag) & set(r.get("tags", []))]
         for r in rows[-a.limit :]:
@@ -4605,11 +4779,7 @@ def cmd_hook(ctx_unused, a):
     except Exception as e:  # noqa: BLE001 — a hook crash must not block the user
         print(f"agent-orchestrator hook {a.event}: {e}", file=sys.stderr)
         if ctx and ctx.orch.is_dir():
-            try:
-                with open(ctx.orch / "hook_errors.log", "a") as f:
-                    f.write(f"{now()} hook {a.event}: {e!r}\n")
-            except OSError:
-                pass
+            log_hook_error(ctx, f"hook {a.event}", e)
 
 
 MULTIPART = re.compile(
@@ -4675,8 +4845,8 @@ def hook_session(ctx, p):
     if not run or run.get("status") != "active":
         return
     v = task_view(run)
-    done = sum(1 for s in v.values() if s in ("done", "skipped"))
-    if done == len(v):
+    done = sum(s == "done" for s in v.values())
+    if all(s in ("done", "skipped") for s in v.values()):
         return
     orch = f'python3 "{Path(__file__).resolve()}"'
     stale = [k for k, s in v.items() if s == "in_progress"]
@@ -4699,7 +4869,42 @@ PUBLISH_YES = re.compile(r"orch\.py.*?\bbacklog\s+publish\b.*?(?:--y|[$`])", re.
 PR_OPEN_ISSUE = re.compile(r"orch\.py.*?\bpr\s+open\b[^\n]*?\bI\d+\b", re.S)  # a pull request for an issue
 
 
+def orch_calls(cmd, depth=0):
+    """The arguments of every orch.py command in a shell command line, also inside `bash -c "..."`."""
+    calls = []
+    for seg in split_segments(cmd.replace("\\\n", " ")):
+        try:
+            toks = shlex.split(seg)
+        except ValueError:
+            continue
+        k = next((k for k, x in enumerate(toks) if os.path.basename(x) == "orch.py"), None)
+        if k is not None:
+            calls.append(toks[k + 1 :])
+        elif depth < 3:
+            for x in toks:
+                if "orch.py" in x and re.search(r"\s", x):
+                    calls += orch_calls(x, depth + 1)
+    return calls
+
+
+def lifts_limit(args):
+    """OVERRIDES on parsed arguments: quoting, line breaks or a `;` inside a title cannot hide a flag here."""
+    flags = {x.split("=", 1)[0] for x in args if x.startswith("--")}
+    rest = args[2:] if args[:1] == ["--project"] else [x for x in args if not x.startswith("--project=")]
+    cmd = tuple(rest[:2])
+    hours = [y for x, y in zip(args, args[1:]) if x == "--hours"] + [x[8:] for x in args if x.startswith("--hours=")]
+    return (
+        "--accept-unverified" in flags
+        or cmd == ("run", "extend")
+        or (cmd in (("task", "start"), ("task", "add")) and "--force" in flags)
+        or (cmd == ("task", "add") and "--verify" in flags)
+        or (cmd == ("run", "init") and any(re.fullmatch(r"[+-]?0*\.?0*(e.*)?", h, re.I) for h in hours))
+    )
+
+
 def is_override(cmd):
+    if any(lifts_limit(args) for args in orch_calls(cmd)):
+        return True
     # quotes and backslashes go first, so `--y"es"` or `'backlog' publish` cannot hide it
     plain = re.sub(r"[\\'\"]", "", cmd)
     return bool(OVERRIDES.search(cmd) or PUBLISH_YES.search(plain) or PR_OPEN_ISSUE.search(plain))
@@ -4755,7 +4960,11 @@ def record_activity(ctx, p):
 def hook_pretool(ctx, p):
     tool = p.get("tool_name")
     if tool == "Bash" or tool in WRITE_TOOLS:
-        record_activity(ctx, p)
+        try:
+            record_activity(ctx, p)
+        except Exception as err:  # noqa: BLE001 - bookkeeping must never switch off the checks below
+            if ctx.orch.is_dir():
+                log_hook_error(ctx, "activity", err)
     if tool == "Bash" or tool in WRITE_TOOLS:
         reason = time_up(ctx, p)
         if reason:
@@ -4855,7 +5064,10 @@ def fallback_identity(ctx, rid, run, p):
     if not aid or not tp:
         return None
     cache_path = ctx.run_dir(rid) / "fallback_agents.json"
-    cache = read_json(cache_path, {}) or {}
+    try:
+        cache = read_json(cache_path, {}) or {}
+    except OrchError:  # only a cache: rebuild it, or a damaged one would switch the checks off
+        cache = {}
     if aid in cache:
         return cache[aid]
     sub = Path(tp[:-6] if tp.endswith(".jsonl") else tp) / "subagents" / f"agent-{aid}.jsonl"
@@ -4864,6 +5076,8 @@ def fallback_identity(ctx, rid, run, p):
             first = f.readline()
     except OSError:
         return None
+    if not first.endswith("\n"):
+        return None  # not fully written yet: do not remember "unknown" for good
     found = known_name(run, first)
     cache[aid] = found
     write_json(cache_path, cache)
@@ -5074,7 +5288,10 @@ def run_gh(args, input=None):  # noqa: A002
 def run_git(args, cwd=None):
     """Local git; returns the CompletedProcess without raising on non-zero. Tests patch this."""
     try:
-        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=60, cwd=cwd)
+        # quotepath: without it git prints a name like café.py as "caf\\303\\251.py", which no ownership glob matches
+        return subprocess.run(
+            ["git", "-c", "core.quotepath=off", *args], capture_output=True, text=True, timeout=60, cwd=cwd
+        )
     except FileNotFoundError:
         raise OrchError("git not installed")
     except subprocess.TimeoutExpired:
@@ -5863,9 +6080,13 @@ def cmd_git_health(ctx, a):
             "databaseId,workflowName,status,conclusion,headSha,url,createdAt",
         ]
     )
-    latest = {}
-    for x in json.loads(r.stdout or "[]"):
-        latest.setdefault(x.get("workflowName"), x)
+    latest, pending = {}, []
+    for x in json.loads(r.stdout or "[]"):  # newest first
+        name = x.get("workflowName")
+        if x.get("status") in (None, "completed"):
+            latest.setdefault(name, x)
+        elif name not in latest and name not in pending:
+            pending.append(name)  # no verdict yet: the last finished run still counts
     ci = [
         {
             "workflow": w,
@@ -5953,9 +6174,22 @@ def cmd_git_health(ctx, a):
         )
         if not guardian:
             raise OrchError("add a main-guardian agent first (team create)")
-        have = {t.get("finding") for t in run["tasks"].values()}
+        ran = {
+            f"ci-{re.sub(r'[^a-z0-9]+', '-', str(w).lower()).strip('-')}": x.get("createdAt") for w, x in latest.items()
+        }
+
+        def covered(f):
+            """A task for it exists. A CI failure that started after the fix was finished is a new one."""
+            for t in run["tasks"].values():
+                if t.get("finding") != f["id"]:
+                    continue
+                broke, fixed = utc_minute(ran.get(f["id"])), utc_minute(t.get("finished"))
+                if t["status"] != "done" or not (broke and fixed and broke > fixed):
+                    return True
+            return False
+
         for f in findings:
-            if f["id"] in have:
+            if covered(f):
                 continue
             n = 1 + max([int(m.group(1)) for k in run["tasks"] if (m := re.fullmatch(r"H(\d+)", k))] or [0])
             tid = f"H{n}"
@@ -5975,6 +6209,7 @@ def cmd_git_health(ctx, a):
             "repo": repo,
             "base_branch": base,
             "healthy": healthy,
+            "pending": pending,
             "ci": ci,
             "alerts": {"code_scanning": cs, "dependabot": dep, "secret_scanning": sec},
             "findings": findings,
@@ -6802,9 +7037,14 @@ def git_push_hits(args, env):
 
 def gh_guard_hits(args):
     i = 0
-    while i < len(args) and args[i] in ("-R", "--repo", "--hostname"):
-        i += 2
-    args = args[i:]
+    kept = []
+    while i < len(args):  # these take a value and may stand anywhere: `gh pr -R o/r merge 1`
+        if args[i] in ("-R", "--repo", "--hostname"):
+            i += 2
+        else:
+            kept.append(args[i])
+            i += 1
+    args = kept
     words = [x for x in args if not x.startswith("-")]
     hits = []
     if words[:2] == ["pr", "merge"]:
@@ -6833,6 +7073,11 @@ def gh_guard_hits(args):
                 method = x[2:]
         if method is None and any(x in ("-f", "-F", "--field", "--raw-field", "--input") for x in args):
             method = "POST"
+        merges = (method or "GET").upper() != "GET" and any(
+            re.search(r"/pulls/[^/]+/merge\b|/merges\b", x) for x in args
+        )
+        if merges or any(re.search(r"\b(mergePullRequest|enablePullRequestAutoMerge)\b", x) for x in args):
+            hits.append((3, "deny", "merge through orch.py pr merge <task>, not through the API"))
         if (method or "GET").upper() in ("POST", "PUT", "PATCH", "DELETE") and any(
             "repos/" in x and any(k in x for k in A1_KEYS) for x in args
         ):
@@ -6957,7 +7202,7 @@ def guard_hits(cmd, env, depth=0):
         while toks and (
             re.match(r"[A-Za-z_]\w*=", toks[0])
             or os.path.basename(toks[0]) in WRAPPERS
-            or (wrap and toks[0].startswith("-"))
+            or (wrap and re.fullmatch(r"-.*|\d+(\.\d+)?[smhd]?", toks[0]))  # its options, or a duration
         ):
             wrap = toks.pop(0)
         if not toks:
@@ -7096,8 +7341,15 @@ def bash_guard(ctx, p):
 # ------------------------------------------------------------------------ cli
 
 
+class Parser(argparse.ArgumentParser):
+    """No abbreviated options: `--forc` would work like --force but pass the hooks that ask about --force."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **dict(kw, allow_abbrev=False))
+
+
 def build_parser():
-    ap = argparse.ArgumentParser(prog="orch.py", description=__doc__.split("\n\n")[0])
+    ap = Parser(prog="orch.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--project", help="project root (default: auto-detect / cwd)")
     ap.add_argument("--version", action="version", version=VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -7160,15 +7412,16 @@ def build_parser():
     s.add_argument("--force", action="store_true")
     s.add_argument("--title")
     s.add_argument("--agent")
-    s.add_argument("--depends-on", nargs="*", default=[])
-    s.add_argument("--owns", nargs="*", default=[])
-    s.add_argument("--acceptance", nargs="*", default=[])
+    s.add_argument("--depends-on", nargs="*", action="extend", default=[])
+    s.add_argument("--owns", nargs="*", action="extend", default=[])
+    s.add_argument("--acceptance", nargs="*", action="extend", default=[])
     s.add_argument("--description")
     s.add_argument("--model", choices=TASK_MODELS, help="add: model for this task")
     s.add_argument("--size", choices=SIZES, help="add: expected token cost")
     s.add_argument("--left", type=float, help="start: percent of the 5-hour window left")
     s.add_argument("--priority", choices=PRIORITIES, help="add: must (default), should or could")
     s.add_argument("--minutes", type=float, help="add: timebox")
+    s.add_argument("--feature", metavar="SLUG", help="add: the open feature this task belongs to")
     s.add_argument("--blocker", help="add: why this cannot wait for another run")
 
     s = sub.add_parser("status", help="execution report for a run")
@@ -7331,7 +7584,10 @@ def main(argv=None):
     except OrchError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
-    except FileNotFoundError as e:
+    except json.JSONDecodeError as e:
+        print(f"error: not valid JSON: {e}", file=sys.stderr)
+        return 1
+    except (OSError, UnicodeDecodeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
 

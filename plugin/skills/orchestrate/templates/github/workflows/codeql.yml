@@ -14,8 +14,8 @@ jobs:
       security-events: write
       actions: read
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: github/codeql-action/init@v3.28.0
+      - uses: actions/checkout@v7.0.1
+      - uses: github/codeql-action/init@v4.39.6
         with:
           languages: __ORCH_CODEQL_LANGUAGES__
-      - uses: github/codeql-action/analyze@v3.28.0
+      - uses: github/codeql-action/analyze@v4.39.6
