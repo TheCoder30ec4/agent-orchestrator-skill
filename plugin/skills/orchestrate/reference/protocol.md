@@ -114,7 +114,7 @@ Read-only agents and the `orchestrator` may have tasks in any feature or none. A
 
 **Plan files.** `run init` and every later state change write `plans/<slug>.md` (goal, scope, not included, tasks with steps, depends on, accepted when, risks, an agents table) and `plans/INDEX.md` in the project root. They are generated from `run.json` and never edited by hand; a hook denies edits by agents. The first line is a marker with the run id; a file without it is never replaced. A failed write after `run init` is logged in `hook_errors.log` and never fails the command.
 
-**Shown status.** One rule for the files, `status` and the dashboard: `not started`, `in progress`, `blocked` (it, its orchestrator or a task is blocked, or a task failed), `in progress, awaiting check` (all tasks claimed done, but `task done` or `feature done` has not passed) and `done`. Progress is tasks done out of all tasks; a claim never counts as done.
+**Shown status.** One rule for the files, `status` and the dashboard: `not started`, `in progress`, `blocked` (it, its orchestrator or a task is blocked, or a task failed), `in progress, awaiting check` (all tasks claimed done, but `task done` or `feature done` has not passed) and `done`. A derived feature needs no `feature done`: it is done when its tasks are. Progress is tasks done out of all tasks; a claim never counts as done.
 
 ### Feature orchestrators and flat mode
 
@@ -245,7 +245,7 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | `init` | create `.claude/orchestrator/` and `.claude/agents/` |
 | `plan --check FILE [--mermaid] [--json] [--left PCT]` | validate a plan; tree, waves, critical path, session split |
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |
-| `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle; `close` refuses `completed` (the default) while a task can still be done |
+| `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle; `close` refuses `completed` (the default) while a task can still be done or a declared feature is not closed with `feature done` |
 | `run extend [--hours H] [--left PCT]` | new deadline; restores cut tasks (asks the user) |
 | `backlog add "text" [--context T] [--acceptance A ...] [--start T] [--label L ...]` / `backlog list` | findings left for later; the details go into the issue when published |
 | `backlog publish [--only ID ...] [--yes]` | without `--yes` prints each issue and changes nothing; with it creates them on GitHub (asks the user; denied to subagents) |

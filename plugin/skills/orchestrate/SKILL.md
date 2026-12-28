@@ -111,7 +111,9 @@ Decide, and state your decision in one line:
 
 Otherwise, present the team and plan, and ask before spawning.
 
-Direct mode still validates its own work. Skip the run machinery only when the work is truly a single step.
+Direct mode still validates its own work. Skip the run machinery only when no team is spawned.
+
+**A team always has a run.** Before the first Agent call for a team, even a small one, write the plan, pass `ORCH plan --check` and run `ORCH run init`, then follow Phase 5. Plain agents launched without a run have no file limits, no checked results and nothing to resume after an interruption. If you notice you did this, say so and create the run before you continue.
 
 ## Phase 1: Understand
 - Inspect the repository before proposing anything: structure, stack, conventions, existing tests, CI, configs, and existing `.claude/agents/`. Reuse what exists; do not re-architect without a reason.
@@ -260,7 +262,7 @@ A merge to base starts the generated deploy workflows. Each one waits in GitHub 
 - Run the orchestrator-owned integration task yourself: build, full test suite, end-to-end checks against the acceptance criteria. Then review the combined diff once, as the Opus manager. Anything that would deploy or touch external services needs approval first.
 - Route each fix to the owning agent as a new task (`task add ... --blocker "why"`). Do not patch other owners' areas silently. Small glue changes in files you own are fine.
 - v2: run `ORCH git health` first; report its result.
-- Finish with `ORCH status --full` (writes `report.md`), then `ORCH run close`. That removes the run's temporary agents. It refuses while a task can still be done: finish it, `task skip` it with a reason, or close with `--status aborted|failed`. Never skip a task just to close the run as completed.
+- Finish with `ORCH status --full` (writes `report.md`), then `ORCH run close`. That removes the run's temporary agents. It refuses while a task can still be done or a declared feature is not closed: finish the task or `task skip` it with a reason, run `feature done`, or close with `--status aborted|failed`. Never skip a task just to close the run as completed.
 - Before closing, offer to keep any useful agent as a reusable one: `ORCH agent promote <name> --to project|user`. Only with the user's yes.
 
 ## Final report to the user
