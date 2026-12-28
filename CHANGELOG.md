@@ -3,6 +3,38 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security
+- Approval prompts could be bypassed. Abbreviated options (`--forc`), line continuations, quoted flags and a `;` inside a title hid `--force`, `--accept-unverified` and `--verify` from the hook. Commands are now parsed, and orch.py no longer accepts abbreviated options.
+- The Bash guard missed `gh pr -R o/r merge`, merges through `gh api`, and commands behind `timeout`, `if` or `do`.
+- A damaged bookkeeping file (`transcripts.json`, `fallback_agents.json`) switched off every ownership and command check.
+- File ownership was not enforced when Claude Code was started in a subfolder of the repo, nor for a fallback agent whose transcript was still empty at its first command.
+- Generated workflows used old actions, among them `sonarqube-scan-action` 4.2.1, which has two published high-severity advisories (GHSA-f79p-9c5r-xg88, GHSA-5xq9-5g24-4g6f). All are updated to current releases that run on Node 24.
+
+### Added
+- `task add --feature SLUG` adds a task to an open feature.
+- `git health` lists workflows that have not finished on base in `pending`.
+- `.claude/orchestrator/.gitignore`: run state stays out of commits; `config.json` and `roles.json` stay visible. `.claude/agents/.gitignore` does the same for a run's temporary `orch-*.md` agents; your own agents stay visible.
+
+### Changed
+- **Stricter:** `run close` refuses to record a run as completed while a task can still be done. Finish or skip it, or pass `--status aborted|failed`.
+- **Stricter:** `plan --check` reports everything `run init` would refuse, so an approved plan no longer fails at the start. It also rejects ownership globs that can never match, and shared files between features that run in parallel.
+- `team create` respects `max_agents` for the whole run, sets a default turn limit, and with `--force` updates the ownership the hooks check.
+- `status` counts only done tasks as progress; skipped ones are shown separately.
+
+### Fixed
+- `run activate` without `--run` made the project forget its active run.
+- Repeating `--depends-on`, `--owns` or `--acceptance` in `task add` kept only the last one.
+- `task skip` could turn a done task into a skipped one and drop its dependents.
+- `run extend` restored tasks of a feature that stayed closed.
+- `git health` ignored the last finished result while a newer run was in progress, and `--create-tasks` skipped a CI failure when an earlier one had been fixed.
+- File names with non-ASCII characters, and absolute paths in a worktree, were reported as outside ownership; for non-ASCII names `pr open` refused the pull request.
+- Generated workflows were invalid YAML when a build, test or deploy command contained `: ` or ` #`.
+- Malformed plans and JSON, a damaged lesson line, and an empty `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` ended in a traceback. One damaged run stopped `run list` and `stats`.
+- A hook error was reported in every later run; only errors of the last day are shown now.
+- The skill told Claude to run `task add` without the required `--blocker`.
+
 ## [2.9.0] - 2026-12-19
 
 ### Added

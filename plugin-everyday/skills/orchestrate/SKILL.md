@@ -82,7 +82,7 @@ Validate it with `ORCH plan --check <plan file>`, fix every error, and heed warn
 - Fix problems (or send them back to the owner) before reporting.
 
 ## Step 5: Finish
-- `ORCH status --full` writes `report.md`, then `ORCH run close` removes the temporary agents.
+- `ORCH status --full` writes `report.md`, then `ORCH run close` removes the temporary agents. It refuses while a step can still be done: finish it, or `ORCH task skip <id> --reason "..."` and tell the user.
 - Offer to keep a useful agent for next time: `ORCH agent promote <name> --to project|user`, only with the user's yes.
 - Optionally record lessons: `ORCH lessons add --tag <topic> "<lesson>"`.
 

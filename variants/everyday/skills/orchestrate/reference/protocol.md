@@ -135,12 +135,12 @@ Warnings mean you must look before you accept the work.
 | `init` | create `.claude/orchestrator/` and `.claude/agents/` |
 | `plan --check FILE [--mermaid] [--json]` | validate a plan; tree, waves, critical path |
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |
-| `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle |
+| `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle; `close` refuses `completed` (the default) while a task can still be done |
 | `team create --spec FILE [--run ID]` | add agents to a run mid-flight |
 | `agent create --spec FILE [--scope run\|project\|user] [--force]` | single or batch agent creation |
 | `agent validate [NAME\|PATH...] [--all]` | validate any agent file (generated or hand-written) |
 | `agent list [--json]` / `agent remove NAME` / `agent prompt NAME` / `agent promote NAME --to user [--as N]` | registry ops |
-| `task start\|done\|fail\|retry\|skip ID` / `task add ID --title T --agent A [--depends-on ..]` | task state |
+| `task start\|done\|fail\|retry\|skip ID` / `task add ID --title T --agent A --blocker WHY [--depends-on ..]` | task state |
 | `status [--full] [--json]` | execution report |
 | `stats` | cross-run failures per role, agent lint |
 | `lessons add --tag T "text"` / `lessons list [--tag T]` | reusable lessons |

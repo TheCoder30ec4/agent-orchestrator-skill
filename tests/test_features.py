@@ -181,7 +181,7 @@ class Files(F):
 
     def test_another_runs_plan_refused_and_listed(self):
         self.ok_init()
-        self.assertEqual(self.cli("run", "close")[0], 0)
+        self.assertEqual(self.cli("run", "close", "--status", "aborted")[0], 0)
         rc, out, err = self.init(rid="other")
         self.assertEqual((rc, "belongs to run demo" in err), (1, True), err)
         self.assertFalse((self.proj / ".claude/orchestrator/runs/other").exists())
@@ -272,7 +272,7 @@ class Update(F):
     def test_several_agents_in_one_feature(self):
         feats = [FEATS[0]]
         tasks = [dict(TASKS[0]), dict(TASKS[1], feature="login", depends_on=[])]
-        self.assertEqual(self.cli("run", "close")[0], 0)
+        self.assertEqual(self.cli("run", "close", "--status", "aborted")[0], 0)
         self.ok_init(rid="two", features=[dict(FEATS[0], slug="solo")], tasks=[dict(t, feature="solo") for t in tasks])
         self.assertEqual(feats[0]["slug"], "login")
         self.assertEqual(self.listing()["solo"]["agents"], ["api", "ui"])
@@ -412,7 +412,7 @@ class Compatibility(F):
         rc, out, err = self.cli("task", "done", "T1", "--report", "-", stdin=json.dumps(T.REPORT))
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.cli("task", "add", "T9", "--title", "More", "--agent", "api", "--blocker", "b")[0], 0)
-        self.assertEqual(self.cli("run", "close")[0], 0)
+        self.assertEqual(self.cli("run", "close", "--status", "aborted")[0], 0)
         self.assertEqual(list((self.proj / PLANS).glob("*.md")), [])  # nothing to write for an old run
 
     def test_plan_files_are_not_outside_ownership(self):

@@ -13,13 +13,14 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: google-github-actions/auth@v2.1.7
+      - uses: actions/checkout@v7.0.1
+      - uses: google-github-actions/auth@v3.0.0
         with:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@v2.1.2
+      - uses: google-github-actions/setup-gcloud@v3.0.1
       - name: Deploy
-        run: __ORCH_DEPLOY_CMD__
+        run: |
+          __ORCH_DEPLOY_CMD__
       - name: Smoke test
         run: curl -fsS --retry 5 --retry-delay 10 __ORCH_SMOKE_URL__

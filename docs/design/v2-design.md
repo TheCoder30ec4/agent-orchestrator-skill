@@ -308,7 +308,7 @@ With `--apply --yes`:
 This reads GitHub only. The run is optional unless `--create-tasks` is given.
 
 **Calls:**
-- `gh run list -R o/r --branch <base> --limit 20 --json databaseId,workflowName,status,conclusion,headSha,url,createdAt`. Take the latest run per `workflowName`.
+- `gh run list -R o/r --branch <base> --limit 20 --json databaseId,workflowName,status,conclusion,headSha,url,createdAt`. Take the latest finished run per `workflowName`; one with a newer unfinished run is also listed in `pending`.
 - `gh api "repos/o/r/code-scanning/alerts?state=open&ref=refs/heads/<base>&per_page=100"`
 - `gh api "repos/o/r/dependabot/alerts?state=open&per_page=100"`
 - `gh api "repos/o/r/secret-scanning/alerts?state=open&per_page=100"`
@@ -327,7 +327,7 @@ A 403 or 404 from an alert source sets `available: false` for that source. It is
 - `dep-<number>`
 - `secret-<number>`
 
-**`--create-tasks`.** For each finding that does not yet have a task with the same `finding`, add task `H<n>` (the next free number):
+**`--create-tasks`.** For each finding that does not yet have a task with the same `finding` (a CI failure that started after that task was finished counts as new), add task `H<n>` (the next free number):
 - agent: `main-guardian`
 - title: `Fix <summary>`
 - acceptance: `["<finding id> resolved on <base> (git health)"]`
@@ -338,7 +338,7 @@ If no team agent is named `main-guardian` or extends it, exit 1: `add a main-gua
 **Output:**
 
 ```json
-{"repo": "o/r", "base_branch": "main", "healthy": false,
+{"repo": "o/r", "base_branch": "main", "healthy": false, "pending": [],
  "ci": [{"workflow": "ci", "status": "completed", "conclusion": "failure", "sha": "abc", "url": "..."}],
  "alerts": {"code_scanning": {"available": true, "open": 3, "blocking": [{"number": 42, "severity": "high", "rule": "js/sql-injection", "path": "api/db.js", "url": "..."}]},
             "dependabot": {"available": true, "open": 1, "blocking": []},
@@ -670,7 +670,7 @@ Each target maps to one template:
 - **GitHub expressions.** `${{ secrets.NAME }}` and `${{ vars.NAME }}` are literal GitHub expressions in templates. They are never tokens.
 - **Value precedence.** `--var NAME=VALUE`, then the inferred value, then the default. `NAME` in `--var` is given without the `__ORCH_` and `__` wrapper.
 - **Fixed GitHub names.** CI and CodeQL jobs need stable check names: in `ci.yml`, job id `ci` with `name: ci`; in `codeql.yml`, job id `codeql` with `name: codeql`, a single job, no matrix. These must match `git.required_checks`.
-- **Pinning.** Every `uses:` is pinned to an exact existing release tag, such as `actions/checkout@v4.2.2`, never a moving major or a branch. Dependabot's `github-actions` entry keeps them current.
+- **Pinning.** Every `uses:` is pinned to an exact existing release tag, such as `actions/checkout@v7.0.1`, never a moving major or a branch. Dependabot's `github-actions` entry keeps them current.
 - **Permissions.** Workflows set top-level `permissions: contents: read` and widen per job only where needed (`id-token: write` for OIDC, `pages: write` for Pages, `security-events: write` for CodeQL).
 - **Environments.** Every deploy job sets `environment: __ORCH_ENVIRONMENT__`, which is the human approval gate. Triggers are `on: push: branches: [__ORCH_BASE_BRANCH__]` plus `workflow_dispatch`. The last step is a smoke test: `curl -fsS --retry 5 --retry-delay 10 __ORCH_SMOKE_URL__`.
 

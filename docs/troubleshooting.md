@@ -10,6 +10,7 @@ Before you open an issue, see [CONTRIBUTING](../CONTRIBUTING.md#before-opening-a
 | You need to see what the hooks receive | Start Claude with `ORCH_HOOK_LOG=/tmp/orch-hooks.jsonl` set. Every hook call and its payload is appended to that file. |
 | `task start` refuses | Read the message: dependency not done, already done (resume protection), or retry limit reached. |
 | Write denied by "agent-orchestrator" | Ownership is working as designed. Re-split `owns`, or route the change to the owner. |
+| `not completed: T4 can still be done` | `run close` does not record an unfinished run as completed. Finish the task, `task skip` it with a reason, or close with `--status aborted`. |
 | `run X is still active` | Resume it (`/agent-orchestrator-dev:orchestrate resume`), or run `orch.py run close --status aborted`. |
 | Invalid agent file | `orch.py agent validate <name or path>` |
 | Hook errors | Hooks never block on internal errors. They print to stderr. Run `echo '{}' \| python3 …/orch.py hook session` to debug. |

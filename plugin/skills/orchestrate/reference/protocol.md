@@ -76,7 +76,9 @@ Embed this in the plan markdown:
 - dependency cycles
 - teams larger than `max_agents`
 - invalid specs
-- overlapping ownership inside one wave
+- overlapping ownership inside one wave, or between two features that do not depend on each other
+- ownership globs that can never match: absolute, or starting with `~` or `./`, or containing `..`
+- anything else `run init` would refuse (unknown model, nesting too deep, an agent file that is not ours)
 
 It also computes the waves (topological levels, split by `max_parallel`) and the critical path.
 
@@ -214,6 +216,7 @@ These are estimates and guards, not enforced token limits.
 ## Run state on disk
 
 ```
+# git ignores this folder except config.json and roles.json (its own .gitignore)
 .claude/orchestrator/
 ├── active                    # id of the active run
 ├── registry.json             # generated agents: scope, run, spec, status, history
@@ -242,7 +245,7 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | `init` | create `.claude/orchestrator/` and `.claude/agents/` |
 | `plan --check FILE [--mermaid] [--json] [--left PCT]` | validate a plan; tree, waves, critical path, session split |
 | `run init --from-plan FILE [--id ID]` | create agents and state; set active |
-| `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle |
+| `run list` / `run activate --run ID` / `run close [--status S] [--keep-agents]` | run lifecycle; `close` refuses `completed` (the default) while a task can still be done |
 | `run extend [--hours H] [--left PCT]` | new deadline; restores cut tasks (asks the user) |
 | `backlog add "text" [--context T] [--acceptance A ...] [--start T] [--label L ...]` / `backlog list` | findings left for later; the details go into the issue when published |
 | `backlog publish [--only ID ...] [--yes]` | without `--yes` prints each issue and changes nothing; with it creates them on GitHub (asks the user; denied to subagents) |
@@ -254,7 +257,7 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | `agent create --spec FILE [--scope run\|project\|user] [--force]` | single or batch agent creation |
 | `agent validate [NAME\|PATH...] [--all]` | validate any agent file (generated or hand-written) |
 | `agent list [--json]` / `agent remove NAME` / `agent prompt NAME` / `agent promote NAME --to user [--as N]` | registry ops |
-| `task start\|done\|fail\|retry\|skip ID` / `task add ID --title T --agent A [--depends-on ..] [--model M] [--size S]` | task state; `start [--left PCT] [--force]` refuses a sized task that does not fit |
+| `task start\|done\|fail\|retry\|skip ID` / `task add ID --title T --agent A [--depends-on ..] [--blocker WHY] [--feature SLUG] [--model M] [--size S]` | task state; `add` needs `--blocker`; `start [--left PCT] [--force]` refuses a sized task that does not fit |
 | `feature start SLUG` | main only: refuses until its dependencies are closed; prints how to launch its orchestrator and the delegation message |
 | `feature update SLUG [--status in_progress\|blocked] [--now TEXT]` | the feature orchestrator or main: status and current work |
 | `feature update TASK [--check N ...] [--add TEXT ...] [--status in_progress\|blocked\|done] [--now TEXT]` | the task's agent, its orchestrator or main: steps are numbered from 1; only for a task in progress; `--status done` is a claim, not completion |
@@ -266,7 +269,7 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | `hook prompt\|session\|pretool\|subagent\|statusline` | hook and status line entrypoints (stdin JSON from Claude Code) |
 | `git detect [--run ID]` | Inspect repo, gh, protection and security; greenfield or brownfield (read-only, always available) |
 | `git plan [--base B] [--var K=V..] [--write] [--apply --yes]` | Ruleset, repo files and settings commands; dry by default |
-| `git health [--create-tasks]` | Main CI and alerts; exit 3 when unhealthy; creates main-guardian tasks |
+| `git health [--create-tasks]` | Main CI and alerts; exit 3 when unhealthy; `pending` lists workflows with a newer run that has not finished; creates main-guardian tasks |
 | `git identity [AGENT] [--run ID]` | Per-agent commit identity (name, email, `commit_flags`, env, trailer); all team agents when AGENT is omitted |
 | `pr open T [--type X] [--title T] [--summary S] [--draft] [--dry-run]` | Push the task branch and open or update its PR (author) |
 | `pr review T --verdict approve\|changes [--body-file F\|-] [--dry-run]` | Post the review and set the `orch/review` status (reviewer) |

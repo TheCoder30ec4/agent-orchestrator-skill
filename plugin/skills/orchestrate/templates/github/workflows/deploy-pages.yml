@@ -17,13 +17,14 @@ jobs:
       pages: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4.2.2
-      - uses: actions/configure-pages@v5.0.0
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/configure-pages@v6.0.0
       - name: Build
-        run: __ORCH_BUILD_CMD__
-      - uses: actions/upload-pages-artifact@v3.0.1
+        run: |
+          __ORCH_BUILD_CMD__
+      - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: __ORCH_OUTPUT_DIR__
-      - uses: actions/deploy-pages@v4.0.5
+      - uses: actions/deploy-pages@v5.0.1
       - name: Smoke test
         run: curl -fsS --retry 5 --retry-delay 10 __ORCH_SMOKE_URL__

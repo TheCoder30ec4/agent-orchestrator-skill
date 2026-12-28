@@ -197,7 +197,7 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
      - **Verify it**: delegate to the `judge` (pass it the task, acceptance criteria and changed files). On PASS, record it: `task done` runs the task's `verify` commands and checks which files really changed; do not read the diff. On FAIL, `task fail`, then retry with the judge's feedback. Without a judge, verify it yourself. (v2: the PR reviewer is the judge.)
      - v2: run the PR loop below before recording the task.
      - Then record it: `ORCH task done <id> --report - <<'EOF' … EOF` (add `--cwd <worktree>` if the agent worked in one), or `ORCH task fail <id> --reason "..."`. If `done` refuses, treat it as a failure: do not work around it.
-   - Act on `issues`. Route a cross-boundary change request to the owner with `ORCH task add <id> --title ... --agent <owner> --depends-on ...`, then delegate it.
+   - Act on `issues`. Route a blocking cross-boundary change to the owner with `ORCH task add <id> --title ... --agent <owner> --blocker "why" --depends-on ...` (it refuses without `--blocker`), then delegate it. The rest goes to `ORCH backlog add`.
 3. **Failures:**
    - Use `ORCH task retry <id> --reason "<specific feedback>"`, then re-delegate with the feedback and the previous report.
    - After `max_retries`, stop retrying. The task and everything that depends on it move to the backlog automatically; finish the rest and report the backlog.
@@ -220,7 +220,7 @@ Each feature orchestrator runs the same task loop as step 2 above, for its own f
 2. **Launch all ready feature orchestrators in one message** (several Agent calls), each with the printed `subagent_type`, `model`, label and delegation message. Add the `due by` times and contract paths. Each orchestrator then starts its tasks and launches its agents in parallel. `task start` refuses when `max_parallel` agents are already working: the orchestrator waits and retries.
 3. Wait for the reports. For each one: read the ORCH_REPORT, check the acceptance criteria yourself (or with the `judge`), then run `ORCH feature done <slug>`. It refuses while a task can still be done or a feature `verify` command fails. Treat a refusal as a failure: send the orchestrator the reason. A feature closes as `done`, or `partial` when tasks were cut or failed for good.
 4. Start the features that became ready (step 1) and repeat until all are closed. Then run the tasks that belong to no feature (integration) with the normal wave loop.
-5. Shared config, merges and integration stay with you. Route a cross-feature change to the owning feature, not around it. If a feature orchestrator reports `blocked`, decide, or ask the user.
+5. Shared config, merges and integration stay with you. Route a cross-feature change to the owning feature, not around it: `task add ... --blocker "why" --feature <slug>` while that feature is open, then tell its orchestrator. If it is closed, leave out `--feature` and run the task yourself. If a feature orchestrator reports `blocked`, decide, or ask the user.
 6. If a feature orchestrator cannot start (agent type not found), use `general-purpose` as in step 4 of Phase 5.
 
 **Flat mode.** If `max_depth` is below 2, or `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` is below 2, a subagent cannot start agents, so no feature orchestrators are created. `run init`, `feature start`, `status` and `doctor` say why. Tell the user once that this run is flat. Then you run the features yourself: `feature start` for each ready feature (it lists the tasks), and the normal wave loop (step 2 above). Plan files and the dashboard still work.
@@ -251,16 +251,16 @@ Every code task ends in a merged PR. Raw `git push` to base and raw `gh pr merge
 **Agent identity.** Commits are authored as `<Pokemon> <agent> agent` with the user's own email plus-addressed (`local+agent@domain`; `git.agent_email_mode: same` uses the exact email). GitHub links a commit to an account by email, so plus addresses show a default avatar. For an agent to have its own avatar, set `git.agent_emails` to an address of a separate account (for example a bot account). Squash merges keep agent credit through `Co-authored-by` trailers (or set `merge_method` to `rebase` to keep authors on base).
 
 ## Main health (v2)
-Run `ORCH git health` after each merge and before `run close`. Exit 0 is healthy; exit 3 is unhealthy (failing CI on base, or blocking code-scanning, Dependabot or secret alerts). If unhealthy, run `ORCH git health --create-tasks` to add `main-guardian` tasks (add a `main-guardian` agent first with `team create` if none exists). Those tasks go through the same PR loop. Do not close the run while base is unhealthy unless the user accepts that.
+Run `ORCH git health` after each merge and before `run close`. A workflow listed in `pending` has not finished on base yet, so the answer is about the commit before: wait and run it again before you rely on it. Exit 0 is healthy; exit 3 is unhealthy (failing CI on base, or blocking code-scanning, Dependabot or secret alerts). If unhealthy, run `ORCH git health --create-tasks` to add `main-guardian` tasks (add a `main-guardian` agent first with `team create` if none exists). Those tasks go through the same PR loop. Do not close the run while base is unhealthy unless the user accepts that.
 
 ## Deploy (v2, gated)
 A merge to base starts the generated deploy workflows. Each one waits in GitHub for an environment reviewer, the human. Tell the user a deploy is waiting; **never approve it, never trigger it, never set secrets**. There is no deploy command in the CLI. After approval, check the smoke test result and report it.
 
 ## Integration and validation
 - Run the orchestrator-owned integration task yourself: build, full test suite, end-to-end checks against the acceptance criteria. Then review the combined diff once, as the Opus manager. Anything that would deploy or touch external services needs approval first.
-- Route each fix to the owning agent as a new task. Do not patch other owners' areas silently. Small glue changes in files you own are fine.
+- Route each fix to the owning agent as a new task (`task add ... --blocker "why"`). Do not patch other owners' areas silently. Small glue changes in files you own are fine.
 - v2: run `ORCH git health` first; report its result.
-- Finish with `ORCH status --full` (writes `report.md`), then `ORCH run close`. That removes the run's temporary agents.
+- Finish with `ORCH status --full` (writes `report.md`), then `ORCH run close`. That removes the run's temporary agents. It refuses while a task can still be done: finish it, `task skip` it with a reason, or close with `--status aborted|failed`. Never skip a task just to close the run as completed.
 - Before closing, offer to keep any useful agent as a reusable one: `ORCH agent promote <name> --to project|user`. Only with the user's yes.
 
 ## Final report to the user
