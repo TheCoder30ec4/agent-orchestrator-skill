@@ -91,6 +91,20 @@ def hook_spawns_min(n):
         fail("hook log does not confirm real subagent spawns")
 
 
+def judged():
+    """A team that planned a judge launched it for every medium or large code task."""
+    rs = runs()
+    if not rs:
+        fail("no run")
+    r = max(rs, key=lambda r: r["created"])
+    out = subprocess.run([sys.executable, str(ORCH), "status", "--run", r["id"]], capture_output=True, text=True).stdout
+    if not any(a.get("extends") == "judge" for a in r["team"]["agents"]):
+        fail("no judge in the team")
+    print("\n".join(x for x in out.splitlines() if "JUDGED" in x) or "every M or L code task was judged")
+    if "NOT JUDGED" in out:
+        fail("the planned judge did not check every task")
+
+
 def run_complete():
     rs = runs()
     if not rs:

@@ -178,6 +178,37 @@ class Judge(H):
         self.assertFalse(self.warned([api, ui, {"name": "judge", "extends": "judge"}], "L"))
 
 
+class JudgeRuns(H):
+    def start(self, size="L"):
+        team = [{"name": "api", "extends": "backend", "owns": ["backend/**"]}, {"name": "judge", "extends": "judge"}]
+        t = {"id": "T1", "title": "One", "agent": "api", "acceptance": ["x"], "verify": [R.PASS], "size": size}
+        self.init_run(team=team, tasks=[t])
+        out = self.cli("task", "start", "T1")[1]
+        self.spawn("a1", "orch-demo-api")
+        return out
+
+    def spawn(self, aid, kind):
+        self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": aid, "agent_type": kind})
+
+    def test_a_skipped_judge_is_named(self):
+        self.assertIn('launch the judge (subagent_type "orch-demo-judge")', self.start())
+        rc, out, err = self.done()
+        self.assertEqual((rc, "T1 was not judged" in out), (0, True), out + err)
+        self.assertIn("NOT JUDGED: T1", self.cli("status")[1])
+        self.spawn("j1", "orch-demo-judge")  # judged late: the report no longer complains
+        self.assertNotIn("NOT JUDGED", self.cli("status")[1])
+
+    def test_a_judge_run_as_general_purpose_counts(self):
+        self.start()
+        self.spawn("j1", "general-purpose")
+        (self.proj / ".claude/orchestrator/runs/demo/fallback_agents.json").write_text('{"j1": "judge"}')
+        self.assertNotIn("not judged", self.done()[1])
+
+    def test_small_tasks_need_no_judge(self):
+        self.assertNotIn("judge", self.start("S"))
+        self.assertNotIn("judged", self.done()[1])
+
+
 class State(H):
     def test_close_is_never_a_false_completed(self):
         self.two()

@@ -3161,6 +3161,32 @@ def log_hook_error(ctx, what, err):
         pass
 
 
+def needs_judge(run, t):
+    """Name of the judge that should check task t, or None (no judge planned, small task, not code)."""
+    agents = run["team"]["agents"]
+    judge = next((a["name"] for a in agents if a.get("extends") == "judge"), None)
+    spec = next((a for a in agents if a["name"] == t["agent"]), None)
+    return judge if is_code_agent(spec) and t.get("size") in (None, "M", "L") else None
+
+
+def judge_missing(ctx, run, t):
+    """The judge's name when it should have checked t but has not started since t did. None without hook evidence."""
+    judge = needs_judge(run, t)
+    starts, _ = spawn_events(ctx, run["id"])
+    if not judge or not starts:
+        return None
+    try:
+        stand_ins = read_json(ctx.run_dir(run["id"]) / "fallback_agents.json", {}) or {}
+    except OrchError:
+        stand_ins = {}
+    since = t.get("started") or ""
+    for e in starts:
+        who = stand_ins.get(e.get("agent_id"))
+        if (e.get("agent_type") == run["names"].get(judge) or who == judge) and e.get("ts", "") >= since:
+            return None
+    return judge
+
+
 def status_text(ctx, run, full=False):
     view = task_view(run)
     total = len(view)
@@ -3212,6 +3238,9 @@ def status_text(ctx, run, full=False):
     out.append("Blocked:        " + (", ".join(groups["blocked"]) or "-"))
     if run.get("backlog"):
         out += ["", "Backlog (not done):"] + [f"- {x}" for x in run["backlog"]]
+    unjudged = [k for k in run["order"] if view[k] == "done" and judge_missing(ctx, run, run["tasks"][k])]
+    if unjudged:
+        out += ["", f"NOT JUDGED: {', '.join(unjudged)} closed without the planned judge. Say so in the final report."]
     problems = hook_errors(ctx)
     if problems:
         out += ["", "PROBLEMS: hooks failed, so ownership checks may not have run:"] + [f"- {x}" for x in problems]
@@ -3932,6 +3961,12 @@ def cmd_task(ctx, a):
         t["run_model"] = model
         if t["agent"] != "orchestrator" and model in TASK_MODELS:
             msg += f"\nmodel: {model} (pass it as the Agent call's `model`)"
+        judge = needs_judge(run, t)
+        if judge:
+            msg += (
+                f'\nbefore `task done {a.id}`: launch the judge (subagent_type "{run["names"].get(judge, judge)}") '
+                "with the acceptance criteria and changed files, and wait for its PASS"
+            )
         if git_on(ctx, run) and t["agent"] != "orchestrator":
             view = task_view(run)
             if any(
@@ -4015,6 +4050,12 @@ def cmd_task(ctx, a):
                     warns.append(w)
         if git_on(ctx, run) and t.get("pr") and t["pr"].get("state") != "merged":
             warns.append(f"PR #{t['pr']['number']} is {t['pr']['state']}, not merged")
+        judge = judge_missing(ctx, run, t)
+        if judge:
+            warns.append(
+                f"{a.id} was not judged: no judge has started since this task did. Launch it now "
+                f'(subagent_type "{run["names"].get(judge, judge)}") and turn a FAIL into `task add --blocker`'
+            )
         record_cost(ctx, run, a.id, t)
         t.update(status="done", finished=now())
         t["history"].append({"ts": now(), "event": "done", "note": a.note or ""})

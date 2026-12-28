@@ -19,6 +19,7 @@
       "{CHECK} agents_min 4",
       "{CHECK} generated_agents_used",
       "{CHECK} hook_spawns_min 4",
+      "{CHECK} judged",
       "{CHECK} run_complete",
       "{CHECK} exists '**/Dockerfile*'"
     ],

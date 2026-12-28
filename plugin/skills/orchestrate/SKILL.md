@@ -196,7 +196,7 @@ Validate it with `ORCH plan --check <plan file>` (it only reads). Fix every erro
    - Wait for every result. Do not start a dependent task early.
    - For each result:
      - Extract the ORCH_REPORT block.
-     - **Verify it**: delegate to the `judge` (pass it the task, acceptance criteria and changed files). On PASS, record it: `task done` runs the task's `verify` commands and checks which files really changed; do not read the diff. On FAIL, `task fail`, then retry with the judge's feedback. Without a judge, verify it yourself. (v2: the PR reviewer is the judge.)
+     - **Verify it**: delegate to the `judge` (pass it the task, acceptance criteria and changed files). On PASS, record it: `task done` runs the task's `verify` commands and checks which files really changed; do not read the diff. On FAIL, `task fail`, then retry with the judge's feedback. Never skip a judge that is in the team: `task start` names it and the report lists every task it did not check. Without a judge, verify it yourself. (v2: the PR reviewer is the judge.)
      - v2: run the PR loop below before recording the task.
      - Then record it: `ORCH task done <id> --report - <<'EOF' … EOF` (add `--cwd <worktree>` if the agent worked in one), or `ORCH task fail <id> --reason "..."`. If `done` refuses, treat it as a failure: do not work around it.
    - Act on `issues`. Route a blocking cross-boundary change to the owner with `ORCH task add <id> --title ... --agent <owner> --blocker "why" --depends-on ...` (it refuses without `--blocker`), then delegate it. The rest goes to `ORCH backlog add`.
