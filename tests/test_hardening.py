@@ -13,6 +13,7 @@ from unittest import mock
 TESTS = Path(__file__).resolve().parent
 sys.path[:0] = [str(TESTS), str(TESTS.parent / "plugin/skills/orchestrate/scripts")]
 import orch  # noqa: E402
+import test_features as F  # noqa: E402
 import test_orch as T  # noqa: E402
 import test_reliability as R  # noqa: E402
 
@@ -296,6 +297,28 @@ class Templates(unittest.TestCase):
             self.assertIsNone(re.search(r"run: __ORCH_\w+_CMD__", p.read_text()), p.name)
         text, missing = orch.render("  run: |\n    __ORCH_TEST_CMD__", {"TEST_CMD": 'echo "a: b" # c'})
         self.assertEqual((text, missing), ('  run: |\n    echo "a: b" # c', []))
+
+
+class ClosedFeatures(F.F):
+    def test_close_needs_every_declared_feature_closed(self):
+        self.ok_init(tasks=[F.TASKS[0]], features=[F.FEATS[0]])
+        self.start()
+        self.assertEqual(self.done()[0], 0)
+        rc, _, err = self.cli("run", "close")
+        self.assertEqual((rc, "feature done" in err, "login" in err), (1, True, True), err)
+        self.assertEqual(self.cli("feature", "done", "login")[0], 0)
+        self.assertEqual(self.cli("run", "close")[0], 0)
+
+    def test_derived_feature_is_done_with_its_tasks(self):
+        tasks = [{k: v for k, v in t.items() if k != "feature"} for t in F.TASKS]
+        self.ok_init(features=None, tasks=tasks)
+        self.start()
+        self.assertEqual(self.done()[0], 0)
+        self.assertEqual(sorted(f["status"] for f in self.listing().values()), ["done", "not started"])
+        self.assertEqual(self.cli("task", "skip", "T2")[0], 0)
+        self.assertEqual(sorted(f["status"] for f in self.listing().values()), ["done", "skipped"])
+        self.assertEqual(self.cli("run", "close")[0], 0)
+        self.assertNotIn("awaiting check", (self.proj / "plans/INDEX.md").read_text())
 
 
 class RunAgentsStayOutOfCommits(H):

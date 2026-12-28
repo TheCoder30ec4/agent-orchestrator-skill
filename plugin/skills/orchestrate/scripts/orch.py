@@ -35,7 +35,7 @@ import webbrowser
 import zlib
 from pathlib import Path
 
-VERSION = "2.10.0"
+VERSION = "2.10.1"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = SKILL_DIR.parent.name == "skills" and (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists()
 
@@ -2796,6 +2796,9 @@ def feature_shown(run, slug):
     if f.get("claim") == "blocked" or "blocked" in shown:
         return "blocked"
     if ts and all(t["status"] in ("done", "skipped") for t in ts):
+        if f.get("derived"):  # nobody closes a derived feature: `task done` was the check
+            sts = {t["status"] for t in ts}
+            return sts.pop() if len(sts) == 1 else "partial"
         return "in progress, awaiting check"
     if f.get("claim") == "in_progress" or f.get("started") or any(x != "not started" for x in shown):
         return "in progress"
@@ -3696,6 +3699,12 @@ def cmd_run(ctx, a):
             raise OrchError(
                 f"not completed: {', '.join(left)} can still be done. Finish or `task skip` them, "
                 "or close with --status aborted|failed"
+            )
+        unchecked = planned_open(run)[1]
+        if unchecked and a.status == "completed":
+            raise OrchError(
+                f"not completed: features not closed yet: {', '.join(unchecked)}. Run `feature done <slug>` for each "
+                "(it runs the feature's checks), or close with --status aborted|failed"
             )
         removed = []
         if not a.keep_agents:

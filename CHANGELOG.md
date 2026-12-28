@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.10.1] - 2026-12-28
+
+### Fixed
+- Claude could launch a small team without creating a run, so there were no file limits, no checked results and nothing to resume. The skill now requires `run init` before the first agent of a team.
+- `run close` recorded a run as completed when a declared feature had not passed `feature done`, so the feature's own checks could be missed.
+- Features derived from a plan without `features` stayed "in progress, awaiting check" after all their tasks were done.
+
 ## [2.10.0] - 2026-12-28
 
 ### Security
@@ -242,7 +249,8 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.10.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.10.1...HEAD
+[2.10.1]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.10.0...v2.10.1
 [2.10.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.7.0...v2.9.0
 [2.7.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.6.0...v2.7.0
