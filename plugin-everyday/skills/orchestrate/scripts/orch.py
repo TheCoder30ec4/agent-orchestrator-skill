@@ -35,7 +35,7 @@ import webbrowser
 import zlib
 from pathlib import Path
 
-VERSION = "2.10.1"
+VERSION = "2.11.0"
 SKILL_DIR = Path(__file__).resolve().parent.parent
 IN_PLUGIN = SKILL_DIR.parent.name == "skills" and (SKILL_DIR.parent.parent / ".claude-plugin" / "plugin.json").exists()
 
@@ -3225,13 +3225,19 @@ def status_text(ctx, run, full=False):
     return "\n".join(out)
 
 
-def parse_report(text):
+def parse_report(text, task_id=None):
     m = re.search(r"```\s*ORCH_REPORT\s*\n(.*?)\n```", text, re.S) or re.search(r"```json\s*\n(.*?)\n```", text, re.S)
     raw = m.group(1) if m else text.strip()
     try:
         rep = json.loads(raw)
     except json.JSONDecodeError as e:
-        raise OrchError(f"report is not valid JSON ({e}); expected an ORCH_REPORT block")
+        tid = task_id or "T1"
+        example = (
+            '```ORCH_REPORT\n{"status": "done", "task": "%s", "completed": ["what you did"], '
+            '"files_changed": ["path"], '
+            '"validation": [{"check": "command", "result": "pass", "evidence": "output"}]}\n```' % tid
+        )
+        raise OrchError(f"report is not valid JSON ({e}); expected an ORCH_REPORT block, for example:\n{example}")
     if not isinstance(rep, dict):
         raise OrchError("report must be a JSON object")
     return rep, [k for k in REPORT_KEYS if k not in rep]
@@ -3766,6 +3772,26 @@ def cmd_run(ctx, a):
 
 def cmd_task(ctx, a):
     run = ctx.load_run(a.run)
+    if a.action == "show":  # read-only: never saves the run
+        t = run["tasks"].get(a.id)
+        if t is None:
+            raise OrchError(f"unknown task {a.id!r}")
+        if a.json:
+            print(json.dumps(dict(t, id=a.id), indent=2))
+            return
+        h = (t.get("history") or [None])[-1]
+        rows = [("id", a.id), ("title", t.get("title"))]
+        rows += [(k, t.get(k)) for k in ("status", "agent", "feature")]
+        rows += [(k, ", ".join(t.get(k) or []) or "-") for k in ("depends_on", "owns", "acceptance", "verify")]
+        rows += [(k, t.get(k)) for k in ("model", "size", "priority", "attempts", "claim")]
+        if t.get("due_ts"):
+            rows.append(("due", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t["due_ts"]))))
+        if h:
+            rows.append(
+                ("last history", f"{h.get('ts')} {h.get('event')}" + (f": {h['note']}" if h.get("note") else ""))
+            )
+        print("\n".join(f"{k}: {'-' if v in (None, '') else v}" for k, v in rows))
+        return
     if a.action == "add":
         clock_ = run.get("clock")
         if clock_ and not a.force:
@@ -3926,7 +3952,7 @@ def cmd_task(ctx, a):
         if t.get("issue") and not qa_pass(t):
             raise OrchError(f"{a.id}: no QA pass for this attempt; a QA agent records it with `issues verdict`")
         if a.report:
-            rep0, _ = parse_report(load_input(a.report))
+            rep0, _ = parse_report(load_input(a.report), a.id)
             a.parsed = rep0
             if str(rep0.get("status", "")).lower() not in DONE_WORDS and not a.accept_unverified:
                 raise OrchError(
@@ -7151,7 +7177,7 @@ def feature_hits(pos, env):
         deny = "only the main session may change the run"
     elif cmd == "task":
         mine = lead and name in tasks and tasks[name].get("feature") == lead
-        if not (act in ("start", "done", "fail", "retry", "skip") and mine):
+        if act != "show" and not (act in ("start", "done", "fail", "retry", "skip") and mine):
             deny = (
                 f"task commands are only for the orchestrator of the task's feature ({lead})"
                 if lead
@@ -7407,8 +7433,9 @@ def build_parser():
     s.add_argument("--keep-agents", action="store_true")
     s.add_argument("--force", action="store_true")
 
-    s = sub.add_parser("task", help="task state: add|start|done|fail|retry|skip")
-    s.add_argument("action", choices=["add", "start", "done", "fail", "retry", "skip"])
+    s = sub.add_parser("task", help="task state: add|start|done|fail|retry|skip|show")
+    s.add_argument("action", choices=["add", "start", "done", "fail", "retry", "skip", "show"])
+    s.add_argument("--json", action="store_true", help="show: print the task object")
     s.add_argument("id")
     s.add_argument("--run")
     s.add_argument("--report", help="ORCH_REPORT text/JSON file, or - for stdin")

@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-12-28
+
+### Added
+- `task show ID [--json]` prints one task. It changes nothing, so feature orchestrators and agents may run it too.
+- A README in the dev and everyday plugin folders. It lists the hooks, the files written inside and outside the project, the commands run and when the network is used.
+
+### Changed
+- `task done` with a report that is not valid JSON now shows an example `ORCH_REPORT` for that task.
+
 ## [2.10.1] - 2026-12-28
 
 ### Fixed
@@ -249,7 +258,8 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.10.1...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.11.0...HEAD
+[2.11.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.10.1...v2.11.0
 [2.10.1]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.10.0...v2.10.1
 [2.10.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.7.0...v2.9.0

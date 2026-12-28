@@ -257,6 +257,7 @@ Commands that change state hold a per-project lock (`.claude/orchestrator/.lock`
 | `agent create --spec FILE [--scope run\|project\|user] [--force]` | single or batch agent creation |
 | `agent validate [NAME\|PATH...] [--all]` | validate any agent file (generated or hand-written) |
 | `agent list [--json]` / `agent remove NAME` / `agent prompt NAME` / `agent promote NAME --to user [--as N]` | registry ops |
+| `task show ID [--json]` | read-only: the task's fields and last history entry; allowed for every caller |
 | `task start\|done\|fail\|retry\|skip ID` / `task add ID --title T --agent A [--depends-on ..] [--blocker WHY] [--feature SLUG] [--model M] [--size S]` | task state; `add` needs `--blocker`; `start [--left PCT] [--force]` refuses a sized task that does not fit |
 | `feature start SLUG` | main only: refuses until its dependencies are closed; prints how to launch its orchestrator and the delegation message |
 | `feature update SLUG [--status in_progress\|blocked] [--now TEXT]` | the feature orchestrator or main: status and current work |
