@@ -187,6 +187,10 @@ class JudgeRuns(H):
         self.spawn("a1", "orch-demo-api")
         return out
 
+    def judge(self, aid, prompt, kind="orch-demo-judge"):
+        self.hook("pretool", {"tool_name": "Agent", "tool_input": {"subagent_type": kind, "prompt": prompt}})
+        self.spawn(aid, kind)
+
     def spawn(self, aid, kind):
         self.hook("subagent", {"hook_event_name": "SubagentStart", "agent_id": aid, "agent_type": kind})
 
@@ -195,12 +199,14 @@ class JudgeRuns(H):
         rc, out, err = self.done()
         self.assertEqual((rc, "T1 was not judged" in out), (0, True), out + err)
         self.assertIn("NOT JUDGED: T1", self.cli("status")[1])
-        self.spawn("j1", "orch-demo-judge")  # judged late: the report no longer complains
+        self.judge("j1", "Check T10 and the backend")  # a judge ran, but not for this task
+        self.assertIn("NOT JUDGED: T1", self.cli("status")[1])
+        self.judge("j2", "Judge T1.")  # judged late: the report no longer complains
         self.assertNotIn("NOT JUDGED", self.cli("status")[1])
 
     def test_a_judge_run_as_general_purpose_counts(self):
         self.start()
-        self.spawn("j1", "general-purpose")
+        self.judge("j1", '<agent-definition name="orch-demo-judge">\nJudge task T1', "general-purpose")
         (self.proj / ".claude/orchestrator/runs/demo/fallback_agents.json").write_text('{"j1": "judge"}')
         self.assertNotIn("not judged", self.done()[1])
 

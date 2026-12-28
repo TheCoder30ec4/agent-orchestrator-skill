@@ -32,7 +32,7 @@ The plugin registers these hooks. Each one runs `python3 ${CLAUDE_PLUGIN_ROOT}/s
 | `SessionStart` | Reports a run that is not finished. |
 | `PreToolUse` on `Write`, `Edit`, `MultiEdit`, `NotebookEdit` | Enforces file ownership and the task deadline. Asks before edits to the plugin's own files. |
 | `PreToolUse` on `Bash` | Enforces the deadline. Asks before commands that skip a check. Guards merges and pushes. |
-| `PreToolUse` on `Agent`, `Task` | Limits which agents a feature orchestrator may start. It does not enforce deadlines. |
+| `PreToolUse` on `Agent`, `Task` | Limits which agents a feature orchestrator may start, and records which task ids a judge is asked to check. It does not enforce deadlines. |
 | `SubagentStart`, `SubagentStop` | Records which agents ran. |
 | `StopFailure` on rate limits | Records the rate-limit failure. |
 

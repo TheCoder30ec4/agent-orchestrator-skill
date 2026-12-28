@@ -3169,22 +3169,45 @@ def needs_judge(run, t):
     return judge if is_code_agent(spec) and t.get("size") in (None, "M", "L") else None
 
 
-def judge_missing(ctx, run, t):
-    """The judge's name when it should have checked t but has not started since t did. None without hook evidence."""
+def judge_missing(ctx, run, t, tid):
+    """The judge's name when no judge that was asked about task `tid` has started since t did, else None.
+    None too without hook evidence: then nobody can tell."""
     judge = needs_judge(run, t)
     starts, _ = spawn_events(ctx, run["id"])
     if not judge or not starts:
         return None
+    since = t.get("started") or ""
+    for e in run_events(ctx, run["id"]):
+        if e.get("event") == "judge_launch" and tid in e.get("tasks", []) and e.get("ts", "") >= since:
+            if any(judge_start(ctx, run, judge, x) and x.get("ts", "") >= e["ts"] for x in starts):
+                return None
+    return judge
+
+
+def judge_start(ctx, run, judge, e):
+    if e.get("agent_type") == run["names"].get(judge):
+        return True
     try:
         stand_ins = read_json(ctx.run_dir(run["id"]) / "fallback_agents.json", {}) or {}
     except OrchError:
-        stand_ins = {}
-    since = t.get("started") or ""
-    for e in starts:
-        who = stand_ins.get(e.get("agent_id"))
-        if (e.get("agent_type") == run["names"].get(judge) or who == judge) and e.get("ts", "") >= since:
-            return None
-    return judge
+        return False
+    return stand_ins.get(e.get("agent_id")) == judge
+
+
+def note_judge(ctx, p):
+    """Record which tasks a judge is asked to check: the Agent call is the only place that says so."""
+    rid, ti = ctx.active_id(), p.get("tool_input") or {}
+    run = read_json(ctx.run_dir(rid) / "run.json") if rid else None
+    judge = next((a["name"] for a in run["team"]["agents"] if a.get("extends") == "judge"), None) if run else None
+    if not judge:
+        return
+    prompt, name = ti.get("prompt") or "", run["names"].get(judge)
+    m = re.search(r'<agent-definition name="([^"]+)"', prompt)
+    if ti.get("subagent_type") != name and not (m and m.group(1) == name):
+        return
+    text = f"{ti.get('description') or ''} {prompt}"
+    asked = [k for k in run["tasks"] if re.search(rf"(?<![\w-]){re.escape(k)}(?![\w-])", text)]
+    ctx.log(rid, "judge_launch", tasks=asked)
 
 
 def status_text(ctx, run, full=False):
@@ -3238,7 +3261,7 @@ def status_text(ctx, run, full=False):
     out.append("Blocked:        " + (", ".join(groups["blocked"]) or "-"))
     if run.get("backlog"):
         out += ["", "Backlog (not done):"] + [f"- {x}" for x in run["backlog"]]
-    unjudged = [k for k in run["order"] if view[k] == "done" and judge_missing(ctx, run, run["tasks"][k])]
+    unjudged = [k for k in run["order"] if view[k] == "done" and judge_missing(ctx, run, run["tasks"][k], k)]
     if unjudged:
         out += ["", f"NOT JUDGED: {', '.join(unjudged)} closed without the planned judge. Say so in the final report."]
     problems = hook_errors(ctx)
@@ -3965,7 +3988,7 @@ def cmd_task(ctx, a):
         if judge:
             msg += (
                 f'\nbefore `task done {a.id}`: launch the judge (subagent_type "{run["names"].get(judge, judge)}") '
-                "with the acceptance criteria and changed files, and wait for its PASS"
+                f"with the task id {a.id}, the acceptance criteria and changed files, and wait for its PASS"
             )
         if git_on(ctx, run) and t["agent"] != "orchestrator":
             view = task_view(run)
@@ -4050,10 +4073,10 @@ def cmd_task(ctx, a):
                     warns.append(w)
         if git_on(ctx, run) and t.get("pr") and t["pr"].get("state") != "merged":
             warns.append(f"PR #{t['pr']['number']} is {t['pr']['state']}, not merged")
-        judge = judge_missing(ctx, run, t)
+        judge = judge_missing(ctx, run, t, a.id)
         if judge:
             warns.append(
-                f"{a.id} was not judged: no judge has started since this task did. Launch it now "
+                f"{a.id} was not judged: no judge was asked about it since it started. Launch it now "
                 f'(subagent_type "{run["names"].get(judge, judge)}") and turn a FAIL into `task add --blocker`'
             )
         record_cost(ctx, run, a.id, t)
@@ -5069,6 +5092,10 @@ def hook_pretool(ctx, p):
             )
         return feature_guard(ctx, p) or bash_guard(ctx, p)
     if tool in ("Agent", "Task"):
+        try:
+            note_judge(ctx, p)
+        except Exception as err:  # noqa: BLE001 - bookkeeping must never switch off the check below
+            log_hook_error(ctx, "judge", err)
         return launch_guard(ctx, p)
     if tool not in WRITE_TOOLS:
         return
