@@ -962,6 +962,13 @@ def verify_rules(tasks, agents):
             errs.append(f'{t.get("id")}: code task needs `verify` commands (for example ["pytest -q"])')
         elif not v and spec and spec.get("owns"):
             warns.append(f"{t.get('id')}: no verify commands: done will rest on the agent's report")
+    checks = any(not WRITE_TOOLS & set(a.get("tools") or WRITE_TOOLS) for a in agents)  # judge, reviewer, security
+    big = [t.get("id") for t in tasks if is_code_agent(by.get(t.get("agent"))) and t.get("size") in (None, "M", "L")]
+    if len(agents) > 1 and big and not checks:
+        warns.append(
+            f"no judge in the team, so nobody checks {', '.join(map(str, big))} but its author: "
+            'add an agent with "extends": "judge" (read-only)'
+        )
     return errs, warns
 
 

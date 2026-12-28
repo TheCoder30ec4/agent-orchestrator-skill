@@ -154,7 +154,7 @@ Each spec must state:
 - How its output is validated (`validation`) and its `constraints`.
 - Its tools: least privilege. Reviewers get no Write. Researchers get WebSearch/WebFetch.
 - Its model and skills: see **Manager, models, skills and budget**. A task's `model` overrides its agent's. Avoid `inherit`: it follows the Opus manager.
-- A `judge` agent (`extends: judge`, read-only) whenever the team writes code.
+- A `judge` agent (`extends: judge`, read-only) whenever a team writes code in an `M` or `L` task; `plan --check` warns when it is missing. Leave it out only if the user asks. Passing tests that the author wrote are not an independent check.
 - `maxTurns` when a task could run away: it is the only hard limit on an agent's spend.
 - `parent`: only for **real** nested delegation, where that agent itself spawns sub-agents. Allowed only if nesting depth is available, and capped by `max_depth`. `group` is a visual label only. Do not set `parent` for feature orchestrators: `run init` creates one `<slug>-lead` per declared feature and parents the feature's agents to it. Each one counts against `max_agents`.
 

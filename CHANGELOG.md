@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A README in the dev and everyday plugin folders. It lists the hooks, the files written inside and outside the project, the commands run and when the network is used.
 
 ### Changed
+- `plan --check` warns when a team writes code in medium or large tasks and nobody read-only checks it.
 - `task done` with a report that is not valid JSON now shows an example `ORCH_REPORT` for that task.
 
 ## [2.10.1] - 2026-12-28

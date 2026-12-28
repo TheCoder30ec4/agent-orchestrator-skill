@@ -162,6 +162,22 @@ class Plans(H):
             self.two()
 
 
+class Judge(H):
+    def warned(self, team, size):
+        t = {"agent": "api", "acceptance": ["x"], "verify": [R.PASS], "size": size}
+        rc, out, err = self.cli("plan", "--check", self.plan_file(team=team, tasks=[dict(t, id="T1", title="One")]))
+        self.assertEqual(rc, 0, out + err)
+        return "no judge in the team" in out
+
+    def test_a_code_team_without_a_judge_is_pointed_out(self):
+        api = {"name": "api", "extends": "backend", "owns": ["backend/**"]}
+        ui = {"name": "ui", "extends": "frontend", "owns": ["frontend/**"]}
+        self.assertTrue(self.warned([api, ui], "L"))
+        self.assertFalse(self.warned([api, ui], "S"))
+        self.assertFalse(self.warned([api], "L"))
+        self.assertFalse(self.warned([api, ui, {"name": "judge", "extends": "judge"}], "L"))
+
+
 class State(H):
     def test_close_is_never_a_false_completed(self):
         self.two()
