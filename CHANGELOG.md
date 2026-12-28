@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.10.0] - 2026-12-28
+
 ### Security
 - Approval prompts could be bypassed. Abbreviated options (`--forc`), line continuations, quoted flags and a `;` inside a title hid `--force`, `--accept-unverified` and `--verify` from the hook. Commands are now parsed, and orch.py no longer accepts abbreviated options.
 - The Bash guard missed `gh pr -R o/r merge`, merges through `gh api`, and commands behind `timeout`, `if` or `do`.
@@ -240,7 +242,8 @@ First public release.
 - **Agent teams are interactive-only and experimental.** Only their detection is tested automatically.
 - **The Plan Mode trigger fires on prompt submit**, not when you toggle the mode.
 
-[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.9.0...HEAD
+[Unreleased]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.10.0...HEAD
+[2.10.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.9.0...v2.10.0
 [2.9.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.7.0...v2.9.0
 [2.7.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.6.0...v2.7.0
 [2.6.0]: https://github.com/TheCoder30ec4/agent-orchestrator-skill/compare/v2.5.0...v2.6.0
